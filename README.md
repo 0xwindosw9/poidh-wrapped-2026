@@ -86,36 +86,31 @@ A GitHub Action refreshes both scans daily alongside the population scan.
 **Proof, latest complete run (snapshot 2026-12-13 UTC; numbers below are that snapshot — the daily bot refreshes the JSON, which is authoritative):**
 [`onchain.json`](onchain.json) · [`reconcile.json`](reconcile.json)
 
-- Posted to v3, all-time: **830 bounties / 6,478 claims**;
+- Posted to v3, all-time: **830 bounties / 6,480 claims**;
   `everyIdAccounted: true`, failures: none.
-- Checks: claim→bounty joins **6,478/6,478** · accepted-claim consistency
+- Checks: claim→bounty joins **6,480/6,480** · accepted-claim consistency
   **516/516** · payout+fee=pot **516/516** · participants-sum=pot **89/89**.
   Vote majority-of-cast is **0/0, honestly not claimed**: the
   `bountyVotingTracker` state reads all-zero for every bounty at snapshot
   (not retained after resolution), so the vote rule cannot be re-verified
   from contract state.
 - Reconcile: the 50 most active wallets, contract state vs poidh.xyz
-  (like-for-like, v3 only) — **200/263 comparable fields match
-  exactly (76.0%)**; 37 of the 300 possible fields (ethEarnedNet
-  where a winning bounty's pot could not be fetched from the API —
-  fetch failures that run, since fixed with slow retries) were not
-  comparable and are excluded from both numerator and denominator,
-  not counted as matches, so this run's percentage is not directly
-  comparable to runs with fuller coverage. All 63 differences are
-  published and classified in `reconcile.json`. Created/won match
+  (like-for-like, v3 only) — **225/300 fields match exactly
+  (75.0%)**, full denominator, no fields excluded. All 75 differences
+  are published and classified in `reconcile.json`. Created/won match
   49/50 each; claimsSubmitted 31/50 (moderated claims state keeps,
-  API hides — kept honest); ethEarnedNet 13/13 comparable.
+  API hides — kept honest); ethEarnedNet 38/50.
   Funded/paid (29/50 each): Arbitrum comes from event logs
   (all-time incl. canceled, matching the API; official Arbitrum
-  RPC serves 5M-block log ranges without a key) and mainnet now
-  from Etherscan V2 event logs via indexer key. Base stays
-  contract-state fallback for now, honestly labelled in
+  RPC serves 5M-block log ranges without a key) and mainnet from
+  Etherscan V2 event logs via indexer key. Base stays
+  contract-state fallback, honestly labelled in
   `reconcile.json`: Etherscan V2's free tier does not cover Base
-  (chain 8453), and the first Infura free-tier attempt failed
-  without a usable error message (the scanner now surfaces the
-  full redacted provider response so the next run names the
-  cause). State participants lose
-  canceled/refunded history, hence the remaining funded/paid gap.
+  (chain 8453), and the Infura free-tier Base log scan was
+  throttled ("Too Many Requests", -32005) in the latest run, so
+  that chain fell back rather than publishing partial logs.
+  State participants lose canceled/refunded history, hence the
+  remaining funded/paid gap.
 - Counted 2026 view (population snapshot, same day): **633 live bounties /
   5,909 claims / 1,432 wallets (1,348 claimants + issuers who never claimed)** — non-canceled, as poidh displays it.
   Posted-vs-counted both labelled; the gap is canceled (196 bounties,
@@ -162,8 +157,8 @@ needed). Base + mainnet log history needs indexer keys because free
 public RPCs cap `eth_getLogs` at 10–100 blocks: set `ETHERSCAN_API_KEY`
 (Etherscan V2, mainnet — its free tier denies Base) and
 `INFURA_API_KEY` (Infura Core free tier, Base: proven 10,000-block
-range limit, archive included; scanned in 10k-block chunks with
-0.25s pacing and throttle backoff) as GitHub Actions secrets and
+range limit, archive included; scanned in 10k-block chunks,
+4 workers, proven-safe ~0.45 req/s pacing, shared throttle backoff) as GitHub Actions secrets and
 `tools/scan_onchain.py` picks them up automatically (per-chunk
 checkpoint cache, same completeness gate; `TENDERLY_ACCESS_KEY` is
 still honoured as a Base fallback if ever set). Without a usable key
