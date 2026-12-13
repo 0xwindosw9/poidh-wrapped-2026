@@ -86,30 +86,36 @@ A GitHub Action refreshes both scans daily alongside the population scan.
 **Proof, latest complete run (snapshot 2026-12-13 UTC; numbers below are that snapshot — the daily bot refreshes the JSON, which is authoritative):**
 [`onchain.json`](onchain.json) · [`reconcile.json`](reconcile.json)
 
-- Posted to v3, all-time: **830 bounties / 6,470 claims**;
+- Posted to v3, all-time: **830 bounties / 6,475 claims**;
   `everyIdAccounted: true`, failures: none.
-- Checks: claim→bounty joins **6,470/6,470** · accepted-claim consistency
+- Checks: claim→bounty joins **6,475/6,475** · accepted-claim consistency
   **516/516** · payout+fee=pot **516/516** · participants-sum=pot **89/89**.
   Vote majority-of-cast is **0/0, honestly not claimed**: the
   `bountyVotingTracker` state reads all-zero for every bounty at snapshot
   (not retained after resolution), so the vote rule cannot be re-verified
   from contract state.
 - Reconcile: the 50 most active wallets, contract state vs poidh.xyz
-  (like-for-like, v3 only) — **218/300 fields match exactly (72.7%)**;
-  all 82 differences are published and classified in `reconcile.json`
-  (58 API-list items state does not attribute, 24 state items the API
-  hides as moderated/canceled). Created/won match 49/50 each;
-  claimsSubmitted 31/50 (moderated claims state keeps, API hides —
-  kept honest). Funded/paid (26/50 each): Arbitrum now comes from
-  event logs (all-time incl. canceled, matching the API; official
-  Arbitrum RPC serves 5M-block log ranges without a key), while
-  Base/mainnet stay state-based because free RPCs cap `eth_getLogs`
-  at 10–100 blocks or require archive tokens — full log history
-  there needs indexer API keys. State participants lose
+  (like-for-like, v3 only) — **220/292 comparable fields match
+  exactly (75.3%)**; 8 of the 300 possible fields (ethEarnedNet
+  where a winning bounty's pot could not be fetched from the API)
+  were not comparable and are excluded from both numerator and
+  denominator, not counted as matches. All 72 differences are
+  published and classified in `reconcile.json`. Created/won match
+  49/50 each; claimsSubmitted 31/50 (moderated claims state keeps,
+  API hides — kept honest); ethEarnedNet 33/42 comparable.
+  Funded/paid (29/50 each): Arbitrum comes from event logs
+  (all-time incl. canceled, matching the API; official Arbitrum
+  RPC serves 5M-block log ranges without a key) and mainnet now
+  from Etherscan V2 event logs via indexer key. Base stays
+  contract-state fallback, honestly labelled in `reconcile.json`:
+  the indexer answered "Free API access is not supported for this
+  chain. Please upgrade your api plan for full chain coverage" —
+  Etherscan V2's free tier does not cover Base (chain 8453), even
+  though the same key works for mainnet. State participants lose
   canceled/refunded history, hence the remaining funded/paid gap.
-- Counted 2026 view (population snapshot, same day): **627 live bounties /
-  5,783 claims / 1,417 wallets (1,334 claimants + issuers who never claimed)** — non-canceled, as poidh displays it.
-  Posted-vs-counted both labelled; the gap is canceled (193 bounties,
+- Counted 2026 view (population snapshot, same day): **633 live bounties /
+  5,909 claims / 1,432 wallets (1,348 claimants + issuers who never claimed)** — non-canceled, as poidh displays it.
+  Posted-vs-counted both labelled; the gap is canceled (196 bounties,
   250 claims) + moderated/hidden items, not missing data.
 
 Honest limits: contract state is v3-only and includes canceled/moderated
@@ -125,7 +131,7 @@ Farcaster mini-app and we don't claim otherwise.
 
 ## Archetype distribution (snapshot 2026-12-13 UTC)
 
-Across all 1,417 ranked wallets in `population.csv`, applying the wrap's
+Across the 1,417 ranked wallets in the earlier 2026-12-13 `population.csv` snapshot (population has since grown to 1,432; distribution not yet recomputed), applying the wrap's
 archetype rules (Patron approximated from posted-vs-earned in the open
 dataset; Ghosts are not in the ranked population by definition):
 Rising Hunter 73.4% · Certified Winner 14.5% · Quiet Issuer 5.1% ·
