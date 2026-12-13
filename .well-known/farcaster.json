@@ -7,14 +7,14 @@
   "miniapp": {
     "version": "1",
     "name": "poidh Wrapped 2026",
-    "homeUrl": "https://0xwindosw9.github.io/poidh-wrapped-2026/",
-    "iconUrl": "https://0xwindosw9.github.io/poidh-wrapped-2026/icon.png",
-    "splashImageUrl": "https://0xwindosw9.github.io/poidh-wrapped-2026/splash.png",
+    "homeUrl": "https://poidh-wrapped-2026-five.vercel.app/",
+    "iconUrl": "https://poidh-wrapped-2026-five.vercel.app/icon.png",
+    "splashImageUrl": "https://poidh-wrapped-2026-five.vercel.app/splash.png",
     "splashBackgroundColor": "#0d0b08",
     "subtitle": "Your year in proofs, ranked",
     "description": "Your 2026 on poidh, ranked against every proof hunter, issuer and winner of the year. Built for poidh bounty 1592.",
     "primaryCategory": "social",
     "tags": ["poidh", "wrapped", "bounties", "proofs"],
-    "canonicalDomain": "0xwindosw9.github.io"
+    "canonicalDomain": "poidh-wrapped-2026-five.vercel.app"
   }
 }
