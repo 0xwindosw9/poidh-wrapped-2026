@@ -1,4 +1,4 @@
-// Per-wallet OG card (1200x630 PNG) on the Vercel production mirror
+// Per-wallet OG card (1200x630 PNG) on Vercel production
 // (https://poidh-wrapped-2026-five.vercel.app/); GitHub Pages is the
 // static mirror with the static og.png preview.
 // Archetype derivation + rules come from ../archetype.js — the exact
