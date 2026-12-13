@@ -17,6 +17,9 @@ jobs:
       - name: Population scan (poidh.xyz JSON)
         run: python3 tools/scan_population.py
       - name: Onchain scan + reconcile (PoidhV3 contract state)
+        env:
+          ETHERSCAN_API_KEY: ${{ secrets.ETHERSCAN_API_KEY }}
+          TENDERLY_ACCESS_KEY: ${{ secrets.TENDERLY_ACCESS_KEY }}
         run: python3 tools/scan_onchain.py
       - name: Commit snapshots (even if a scan failed, land what verified)
         if: always()
