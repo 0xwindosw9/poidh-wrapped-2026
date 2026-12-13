@@ -1,21 +1,14 @@
-// Per-wallet OG card (1200x630 PNG) for the Vercel mirror.
-// GitHub Pages cannot run this; until the repo is connected in Vercel
-// the static og.png is the honest preview and share PNGs are in-browser.
+// Per-wallet OG card (1200x630 PNG) on the Vercel production mirror
+// (https://poidh-wrapped-2026-five.vercel.app/); GitHub Pages is the
+// static mirror with the static og.png preview.
+// Archetype derivation + rules come from ../archetype.js — the exact
+// code index.html runs — so this card always matches the wrap.
 import { ImageResponse } from "@vercel/og";
 import React from "react";
+import "../archetype.js";
+const { archetypeOf, archetypeStats } = globalThis.PoidhArchetype;
 export const config = { runtime: "edge" };
 const h = React.createElement;
-function archetype(s) {
-  if (!s.claims && !s.created) return "The Ghost";
-  if (s.wins >= 5 && s.created >= 5) return "The Double Agent";
-  if (s.created >= 10) return "The Bounty Baron";
-  if (s.wins >= 3) return "The Proof Sniper";
-  if (s.claims >= 20) return "The Relentless Hunter";
-  if (s.posted > s.earned && s.created >= 3) return "The Patron";
-  if (s.wins >= 1) return "The Certified Winner";
-  if (s.claims >= 1) return "The Rising Hunter";
-  return "The Quiet Issuer";
-}
 export default async function handler(req) {
   const url = new URL(req.url);
   const w = (url.searchParams.get("w") || "").toLowerCase();
@@ -26,18 +19,23 @@ export default async function handler(req) {
         fetch(`https://poidh.xyz/account/${w}/data`).then(r => r.json()),
         fetch(new URL("/population.json", url.origin)).then(r => r.json()),
       ]);
-      const Y = [1767225600, 1798761600];
-      const claims = (acct.claims || []).filter(c => +c.createdAt >= Y[0] && +c.createdAt < Y[1]);
-      const wins = claims.filter(c => c.isAccepted).length;
-      const created = (acct.bounties || []).filter(b => b.relationship?.createdByProfile).length;
+      const stats = archetypeStats(acct);
+      // Earned = gross pot sum of wins, fetched per bounty exactly as
+      // the wrap does; a failed fetch understates rather than guesses.
+      let earned = 0n;
+      await Promise.all(stats.winsList.map(async c => {
+        try {
+          const d = await (await fetch(c.bounty.dataUrl)).json();
+          if (d && d.currency === "eth") earned += BigInt(d.amount || 0);
+        } catch (e) { /* understated, never invented */ }
+      }));
       const dist = pop.distributions.claims, total = pop.population.claims;
-      const rank = 1 + dist.filter(n => n > claims.length).length;
+      const rank = 1 + dist.filter(n => n > stats.claims).length;
       const pct = Math.max(1, Math.round(rank / total * 100));
-      arch = archetype({ claims: claims.length, wins, created,
-        earned: acct.totals?.eth?.earned?.amountCrypto || 0,
-        posted: acct.totals?.eth?.paid?.amountCrypto || 0 });
-      name = acct.profile?.farcasterHandle || acct.profile?.twitterHandle || w.slice(0, 6) + "…" + w.slice(-4);
-      line = claims.length ? `Top ${pct}% proof hunter — ranked #${rank} of ${total.toLocaleString()} claimants in 2026`
+      arch = archetypeOf({ ...stats, earned })[0];
+      name = acct.profile?.farcasterHandle || acct.profile?.twitterHandle || acct.profile?.name
+        || w.slice(0, 6) + "…" + w.slice(-4);
+      line = stats.claims ? `Top ${pct}% proof hunter — ranked #${rank} of ${total.toLocaleString()} claimants in 2026`
                            : "2026 happened to other people. There is still time.";
       pfp = acct.profile?.pfpUrl || null;
     }
