@@ -133,15 +133,18 @@ Proof Sniper 3.5% · Relentless Hunter 1.8% · Patron 1.3% ·
 Bounty Baron 0.5%. Seven archetypes occur; the largest is 73%, and each
 wallet's archetype is shown with the data reason it was assigned.
 
-## Optional: Vercel mirror for per-wallet OG cards
+## Vercel production + GitHub Pages mirror
 
-GitHub Pages serves this repo statically, so link previews show one
-static OG card. The repo is Vercel-ready: connect it in Vercel (no build
-command, output = repo root) and `api/og.js` serves a per-wallet
-1200×630 PNG (archetype + rank with denominator + pfp) while
-`share.html?w=0x…` injects that dynamic `og:image`. Until that mirror is
-connected we do not claim dynamic OG — the in-browser share PNG is the
-per-wallet card, shared as an attached file.
+Production is on Vercel: https://poidh-wrapped-2026-five.vercel.app/
+(no build command, output = repo root). `api/og.js` serves a per-wallet
+1200×630 PNG (archetype + rank with denominator + pfp) and
+`/share?w=0x…` injects that dynamic `og:image`, so link previews show
+the wallet's own card. Archetype derivation and rules live in one
+shared file, `archetype.js`, loaded by `index.html` and imported by
+`api/og.js` — wrap, share PNG and OG card cannot disagree.
+GitHub Pages (https://0xwindosw9.github.io/poidh-wrapped-2026/) is the
+static mirror; its link preview is the static `og.png`, and the
+in-browser share PNG is shared as an attached file there.
 
 ## Optional: indexer keys for full event-log reconcile
 
