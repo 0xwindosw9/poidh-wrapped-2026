@@ -86,20 +86,27 @@ A GitHub Action refreshes both scans daily alongside the population scan.
 **Proof, latest complete run (2026-12-13):**
 [`onchain.json`](onchain.json) · [`reconcile.json`](reconcile.json)
 
-- Posted to v3, all-time: **830 bounties / 6,466 claims**;
+- Posted to v3, all-time: **830 bounties / 6,470 claims**;
   `everyIdAccounted: true`, failures: none.
-- Checks: claim→bounty joins **6,466/6,466** · accepted-claim consistency
+- Checks: claim→bounty joins **6,470/6,470** · accepted-claim consistency
   **516/516** · payout+fee=pot **516/516** · participants-sum=pot **89/89**.
   Vote majority-of-cast is **0/0, honestly not claimed**: the
   `bountyVotingTracker` state reads all-zero for every bounty at snapshot
   (not retained after resolution), so the vote rule cannot be re-verified
   from contract state.
 - Reconcile: the 50 most active wallets, contract state vs poidh.xyz
-  (like-for-like, v3 only) — **216/300 fields match exactly (72.0%)**;
-  all 84 differences are published and classified in `reconcile.json`
-  (60 API-list items state does not attribute, 24 state items the API
-  hides as moderated/canceled). Created/won match 49/50 each; funded/paid
-  definitions are the main drag (25/50 each).
+  (like-for-like, v3 only) — **218/300 fields match exactly (72.7%)**;
+  all 82 differences are published and classified in `reconcile.json`
+  (58 API-list items state does not attribute, 24 state items the API
+  hides as moderated/canceled). Created/won match 49/50 each;
+  claimsSubmitted 31/50 (moderated claims state keeps, API hides —
+  kept honest). Funded/paid (26/50 each): Arbitrum now comes from
+  event logs (all-time incl. canceled, matching the API; official
+  Arbitrum RPC serves 5M-block log ranges without a key), while
+  Base/mainnet stay state-based because free RPCs cap `eth_getLogs`
+  at 10–100 blocks or require archive tokens — full log history
+  there needs indexer API keys. State participants lose
+  canceled/refunded history, hence the remaining funded/paid gap.
 - Counted 2026 view (population snapshot, same day): **627 live bounties /
   5,783 claims / 1,334 claimants** — non-canceled, as poidh displays it.
   Posted-vs-counted both labelled; the gap is canceled (193 bounties,

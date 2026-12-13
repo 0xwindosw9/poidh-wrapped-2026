@@ -408,6 +408,7 @@ function render(w){
     <button onclick="postX()">Post on X</button>
     <button onclick="castIt()">Cast on Farcaster</button>
     <button onclick="copyText()">Copy share text</button>
+    <button onclick="copyImage()">📋 Copy image</button>
   </div>`;
   $("#cf").addEventListener("submit",async e=>{e.preventDefault();
     const q=$("#cq").value.trim();if(!q)return;
@@ -461,6 +462,19 @@ function shareText(w){
   return `My poidh Wrapped 2026 📸 ${w.archetype[0]} — ${h.big} ${h.line}. ${w.claims.length} claims, ${w.wins.length} wins, ${fmtEth(w.earned)} ETH earned. Ranked against the whole of poidh, denominator and all:`;
 }
 function copyText(){navigator.clipboard.writeText(shareText(LAST)+" "+location.href);$("#status").textContent="Share text copied ✓";}
+async function copyImage(){
+  // Copy the share PNG itself to the clipboard so it can be pasted
+  // straight into X/Farcaster. Fallback: download + attach instruction.
+  try{
+    const c=await drawShareCard(1200,675);
+    const blob=await new Promise(res=>c.toBlob(res,"image/png"));
+    await navigator.clipboard.write([new ClipboardItem({"image/png":blob})]);
+    $("#status").textContent="Share image copied ✓ — paste it into your post.";
+  }catch(e){
+    await shareCard(1200,675);
+    $("#status").textContent="Copy image unsupported here — PNG downloaded; attach this PNG to your post.";
+  }
+}
 function postX(){window.open("https://twitter.com/intent/tweet?text="+encodeURIComponent(shareText(LAST))+"&url="+encodeURIComponent(location.href),"_blank");}
 function castIt(){window.open("https://warpcast.com/~/compose?text="+encodeURIComponent(shareText(LAST)+" "+location.href),"_blank");}
 async function drawShareCard(W,H){
