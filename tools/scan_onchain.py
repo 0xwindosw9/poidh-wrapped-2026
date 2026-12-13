@@ -21,16 +21,16 @@ Contracts (verified on Sourcify, PoidhV3, fee 250 bps):
   arbitrum 0x5555Fa783936C260f77385b4E153B9725feF1719
   base     0x5555Fa783936C260f77385b4E153B9725feF1719
 """
-import concurrent.futures, json, os, subprocess, sys, time
+import concurrent.futures, json, os, sys, time, urllib.request
 from collections import defaultdict
 
 CHAINS = {
     "mainnet": {"chainId": 1, "contract": "0xE731dFadBFf20542E10D09D26Fc71445C70d4232",
-                "rpcs": ["https://ethereum-rpc.publicnode.com", "https://eth-mainnet.public.blastapi.io", "https://1rpc.io/eth"]},
+                "rpcs": ["https://ethereum-rpc.publicnode.com", "https://cloudflare-eth.com", "https://eth-mainnet.public.blastapi.io", "https://1rpc.io/eth", "https://eth.drpc.org"]},
     "arbitrum": {"chainId": 42161, "contract": "0x5555Fa783936C260f77385b4E153B9725feF1719",
-                 "rpcs": ["https://arbitrum-one-rpc.publicnode.com", "https://arbitrum-one.public.blastapi.io", "https://1rpc.io/arb"]},
+                 "rpcs": ["https://arbitrum-one-rpc.publicnode.com", "https://arb1.arbitrum.io/rpc", "https://arbitrum-one.public.blastapi.io", "https://1rpc.io/arb", "https://arbitrum.drpc.org"]},
     "base": {"chainId": 8453, "contract": "0x5555Fa783936C260f77385b4E153B9725feF1719",
-             "rpcs": ["https://base-rpc.publicnode.com", "https://base-mainnet.public.blastapi.io", "https://1rpc.io/base"]},
+             "rpcs": ["https://mainnet.base.org", "https://base-rpc.publicnode.com", "https://base-mainnet.public.blastapi.io", "https://1rpc.io/base", "https://base.drpc.org"]},
 }
 Y2026 = (1767225600, 1798761600)
 ZERO = "0x" + "0" * 40
@@ -73,14 +73,14 @@ def enc_uint(n): return n.to_bytes(32, "big").hex()
 
 # --- transport: curl (urllib is unreliable in some sandboxes; GH Actions has curl) ---
 def http_post_json(url, payload, timeout=30):
-    p = subprocess.run(["curl", "-s", "-m", str(timeout), "-A", "poidh-wrapped-2026 scan_onchain",
-                        "-H", "Content-Type: application/json", "-d", json.dumps(payload), url],
-                       capture_output=True, text=True)
-    return json.loads(p.stdout)
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json", "User-Agent": "poidh-wrapped-2026 scan_onchain"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.load(r)
 def http_get_json(url, timeout=25):
-    p = subprocess.run(["curl", "-s", "-m", str(timeout), "-A", "poidh-wrapped-2026 scan_onchain", url],
-                       capture_output=True, text=True)
-    return json.loads(p.stdout)
+    req = urllib.request.Request(url, headers={"User-Agent": "poidh-wrapped-2026 scan_onchain"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.load(r)
 
 class Chain:
     def __init__(self, name, cfg):
@@ -99,22 +99,45 @@ class Chain:
             self.rpc_i += 1
         raise RuntimeError(f"{self.name} {method}: {last}")
     def batch_calls(self, datas, block):
-        """datas: list of calldata hex (no 0x). Returns list of result hex or None."""
+        """datas: list of calldata hex (no 0x). Returns list of result hex or None.
+        Checkpointed to .scan-cache/<chain>.json (20h TTL) so a throttled run
+        resumes instead of restarting; struct reads are near-immutable."""
+        cache_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".scan-cache")
+        os.makedirs(cache_dir, exist_ok=True)
+        cache_path = os.path.join(cache_dir, self.name + ".json")
+        try: cache = json.load(open(cache_path))
+        except Exception: cache = {}
+        now = time.time()
+        out = [None] * len(datas)
+        todo = []
+        for i, d in enumerate(datas):
+            hit = cache.get(d)
+            if hit and now - hit[0] < 20 * 3600: out[i] = hit[1]
+            else: todo.append(i)
+        if todo:
+            got = self._batch_calls_live([datas[i] for i in todo], block)
+            for i, r in zip(todo, got):
+                out[i] = r
+                if r: cache[datas[i]] = [now, r]
+            try: json.dump(cache, open(cache_path, "w"))
+            except Exception: pass
+        return out
+    def _batch_calls_live(self, datas, block):
         out = [None] * len(datas)
         def one(chunk):
             idxs, payload = chunk
-            url = self.cfg["rpcs"][(idxs[0] // 25) % len(self.cfg["rpcs"])]
+            url = self.cfg["rpcs"][(idxs[0] // 20) % len(self.cfg["rpcs"])]
             try:
                 resp = http_post_json(url, payload, timeout=30)
-                time.sleep(0.2)
+                time.sleep(0.3)
                 if isinstance(resp, dict): resp = [resp]
                 by_id = {r.get("id"): r for r in resp}
                 return [(i, (by_id.get(i) or {}).get("result")) for i in idxs]
             except Exception:
                 return [(i, None) for i in idxs]
         chunks = []
-        for s in range(0, len(datas), 25):
-            idxs = list(range(s, min(s + 25, len(datas))))
+        for s in range(0, len(datas), 20):
+            idxs = list(range(s, min(s + 20, len(datas))))
             payload = [{"jsonrpc": "2.0", "id": i, "method": "eth_call",
                         "params": [{"to": self.cfg["contract"], "data": "0x" + datas[i]}, hex(block)]}
                        for i in idxs]
@@ -126,11 +149,11 @@ class Chain:
         for attempt in range(6):
             missing = [i for i, r in enumerate(out) if r is None]
             if not missing: break
-            time.sleep(10 * (attempt + 1))
+            time.sleep(3 * (attempt + 1))
             sub = [datas[i] for i in missing]
             chunks = []
-            for s in range(0, len(sub), 25):
-                idxs = list(range(s, min(s + 25, len(sub))))
+            for s in range(0, len(sub), 10):
+                idxs = list(range(s, min(s + 10, len(sub))))
                 payload = [{"jsonrpc": "2.0", "id": j, "method": "eth_call",
                             "params": [{"to": self.cfg["contract"], "data": "0x" + sub[j]}, hex(block)]}
                            for j in idxs]
@@ -218,9 +241,8 @@ def scan_chain(name, cfg):
 
 def main():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    scans = {}
-    for n, c in CHAINS.items():  # sequential: free RPCs throttle parallel bursts
-        scans[n] = scan_chain(n, c)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+        scans = dict(zip(CHAINS, ex.map(lambda kv: scan_chain(*kv), CHAINS.items())))
     now = int(time.time())
     checks = defaultdict(lambda: {"pass": 0, "total": 0, "failures": []})
     wallets = defaultdict(lambda: {"created": 0, "fundedBounties": set(), "claims": 0,
@@ -320,6 +342,10 @@ def main():
         "checks": {k: v for k, v in checks.items()},
         "discrepanciesVsApiScan": discrepancies,
     }
+    if integrity_fail:
+        print("INTEGRITY FAILURE — keeping previous onchain.json/reconcile.json; "
+              "checkpoint cache retains progress for next run", file=sys.stderr)
+        print(json.dumps({"integrity": onchain["integrity"]}, indent=1)); sys.exit(1)
     with open(os.path.join(root, "onchain.json"), "w") as f: json.dump(onchain, f, indent=1)
 
     # --- reconcile top-50 active wallets vs poidh.xyz API ---
@@ -380,9 +406,7 @@ def main():
                       "checks": {k: f"{v['pass']}/{v['total']}" for k, v in checks.items()},
                       "reconcile": f"{matched}/{total_fields} = {reconcile['matchPct']}%",
                       "matchByField": reconcile["matchByField"]}, indent=1))
-    if integrity_fail:
-        print("INTEGRITY FAILURE — unaccounted ids, snapshot must not ship", file=sys.stderr)
-        sys.exit(1)
+
 
 if __name__ == "__main__":
     main()
