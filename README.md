@@ -37,7 +37,7 @@ stat down to the on-chain transaction.
   global wrap so totals reconcile against raw on-chain counts — we rank the
   year *as poidh displays it*, so moderated entries inflate nobody.
   Per-wallet distributions (claims, wins, bounties created, ETH earned,
-  ETH posted) plus top-25 leaderboards with resolved handles land in
+  ETH posted) plus top-50 leaderboards with resolved handles land in
   `population.json`; the full per-wallet dataset is `population.csv`.
   A GitHub Action re-runs the scan daily; the snapshot date is in the footer.
 - **Ranks & ties**: rank = 1 + wallets strictly above you (ties share a

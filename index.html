@@ -520,10 +520,10 @@ function renderLeaderboard(){
   el.innerHTML=`<div class="eyebrow">the 2026 leaderboard · snapshot ${new Date(POP.generatedAt*1000).toISOString().slice(0,10)} UTC</div>
   <div class="big" style="font-size:32px">Who ran poidh this year?</div>
   <div class="tabs">${Object.keys(LB_LABELS).map(k=>`<button class="${k===LB_TAB?"on":""}" onclick="LB_TAB='${k}';renderLeaderboard()">${LB_LABELS[k]}</button>`).join("")}</div>
-  <table>${board.slice(0,15).map((e,i)=>`<tr class="${e.address===me?"me":""}"><td>#${i+1}</td>
+  <table>${board.slice(0,50).map((e,i)=>`<tr class="${e.address===me?"me":""}"><td>#${i+1}</td>
     <td>${e.pfpUrl?`<img class="lb-pfp" src="${esc(e.pfpUrl)}" alt="" onerror="this.remove()">`:""}<a href="?w=${esc(e.address)}">${esc(e.handle||e.address.slice(0,6)+"…"+e.address.slice(-4))}</a>${e.address===me?" (you)":""}</td>
     <td><b>${fmtVal(e.value)}</b></td></tr>`).join("")}${meRow}</table>
-  <p class="sub" style="margin:14px 0 0;font-size:14px">Top 15 of ${POP.population[LB_TAB]} ranked wallets. Full dataset: <a href="population.csv">population.csv</a> · <a href="population.json">population.json</a></p>`;
+  <p class="sub" style="margin:14px 0 0;font-size:14px">Top ${Math.min(50,board.length)} of ${POP.population[LB_TAB]} ranked wallets. Full dataset: <a href="population.csv">population.csv</a> · <a href="population.json">population.json</a></p>`;
 }
 function renderGlobal(){
   const g=POP.global,el=$("#global");el.classList.remove("hidden");
