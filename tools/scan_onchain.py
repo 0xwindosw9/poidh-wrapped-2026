@@ -285,10 +285,12 @@ def decode_participants(hexstr):
 # serves eth_getLogs over 5M-block ranges (full 2026 span = 24 requests,
 # 1,394 events, ~14s). Base/mainnet free RPCs cap logs at 10-100 blocks
 # (drpc/1rpc/blast) or require archive tokens (publicnode) — Base's
-# 29.6M-block span would need 296k+ requests, infeasible without keys
-# (Etherscan V2 + Tenderly, as webski uses). So: Arbitrum funded/paid/
-# earned come from events (all-time, incl. canceled, matching the API
-# definition); Base/mainnet stay state-based and are labelled as such.
+# 29.6M-block span would need 296k+ requests, infeasible without keys.
+# With keys (see scan_indexer_events): mainnet via Etherscan V2, Base
+# via Infura free tier (Etherscan free denies Base, Tenderly free
+# closed). Funded/paid/earned come from events (all-time, incl.
+# canceled, matching the API definition) wherever a key is set;
+# otherwise that chain stays state-based and is labelled as such.
 ARB_LOG_RPC = "https://arb1.arbitrum.io/rpc"
 ARB_LOG_START = 416593974  # first 2026 block; v3 activity starts after
 EVENT_SIGS = {
@@ -379,13 +381,24 @@ def aggregate_events(logs):
             agg[claimer]["earnedNetWei"] += w_uint(ws[2])
     return agg, dict(counts)
 
-# Base/mainnet event logs need indexer keys (free RPCs cap eth_getLogs at
-# 10-100 blocks). Keys come ONLY from env / GitHub Actions secrets:
-#   ETHERSCAN_API_KEY   Etherscan V2 multichain (mainnet chainid=1,
-#                       Base chainid=8453 — one key covers both)
-#   TENDERLY_ACCESS_KEY Tenderly gateway (Base fallback if ever set)
-# Without keys those chains stay contract-state based and reconcile.json
-# labels them as such; the denominator never silently changes.
+# Base/mainnet event logs need indexer keys (free public RPCs cap
+# eth_getLogs at 10-100 blocks). Keys come ONLY from env / GitHub
+# Actions secrets, never committed or printed:
+#   INFURA_API_KEY      Infura Core free tier — PRIMARY for Base
+#                       (panglima research BASE-LOGS-FREE 2026-12-13:
+#                       no block-range cap, 10,000-result + 10s query
+#                       cap, archive included, 3M credits/day at 255
+#                       credits/getLogs; 100k-block chunks = ~297
+#                       requests for the full 29.6M-block 2026 span)
+#   ETHERSCAN_API_KEY   Etherscan V2 (mainnet chainid=1 works free;
+#                       Base chainid=8453 is DENIED on the free tier —
+#                       "Free API access is not supported for this
+#                       chain", proven live 2026-12-13 — so for Base it
+#                       is only a last resort if the plan is ever paid)
+#   TENDERLY_ACCESS_KEY Tenderly gateway (Base fallback; free tier
+#                       closed, "Contact us" — only if ever set)
+# Without a usable key a chain stays contract-state based and
+# reconcile.json labels it as such; the denominator never changes.
 EVENT_LOG_START = {"mainnet": 24136053, "base": 40218127}  # first 2026 blocks
 def _etherscan_chunk(chain_id, address, frm, to, key):
     url = ("https://api.etherscan.io/v2/api?chainid=%d&module=logs&action=getLogs"
@@ -400,25 +413,54 @@ def _tenderly_chunk(address, frm, to, key):
             "address": address, "fromBlock": hex(frm), "toBlock": hex(to)}]}, timeout=60)
     if "result" not in d: raise RuntimeError(str(d.get("error"))[:160])
     return d["result"]
+def _infura_chunk(address, frm, to, key):
+    """One eth_getLogs against Infura Base. The key rides in the URL
+    path, so any transport error is re-raised with the key redacted —
+    it must never reach logs, reconcile.json, or stderr."""
+    try:
+        d = http_post_json("https://base-mainnet.infura.io/v3/" + key,
+            {"jsonrpc": "2.0", "id": 1, "method": "eth_getLogs", "params": [{
+                "address": address, "fromBlock": hex(frm), "toBlock": hex(to)}]},
+            timeout=60)
+    except Exception as ex:
+        raise RuntimeError(str(ex).replace(key, "<INFURA_API_KEY>")[:200]) from None
+    if "result" not in d:
+        raise RuntimeError(str(d.get("error")).replace(key, "<INFURA_API_KEY>")[:200])
+    return d["result"]
 def scan_indexer_events(root, chain, end_block):
     """Adaptive-chunk, checkpoint-cached event scan via indexer keys.
-    Returns (agg, counts) or (None, reason) when no key is configured."""
+    Returns (agg, source_label) or (None, reason) when no key is set.
+    Checkpoint chunks in .scan-cache/<chain>-logs.jsonl are provider-
+    agnostic (raw logs keyed by exact from/to range), so switching
+    provider reuses whatever ranges already landed; ranges cached at
+    a different span simply miss and are refetched — the sequential
+    partition never overlaps, so logs are never double-counted."""
     address = CHAINS[chain]["contract"]
+    # provider: (fetch, initial span, result cap, sleep, label)
     if chain == "mainnet":
         key = os.environ.get("ETHERSCAN_API_KEY")
         if not key: return None, "no ETHERSCAN_API_KEY; contract-state fallback"
         fetch = lambda a, b: _etherscan_chunk(1, address, a, b, key)
+        span, cap, delay, label = 500_000, 1_000, 0.25, "Etherscan V2 indexer key"
     elif chain == "base":
-        # Etherscan V2 serves Base (chainid=8453) with the same key;
-        # Tenderly gateway is only a fallback (its free tier closed).
-        key = os.environ.get("ETHERSCAN_API_KEY")
+        ikey = os.environ.get("INFURA_API_KEY")
         tkey = os.environ.get("TENDERLY_ACCESS_KEY")
-        if key:
-            fetch = lambda a, b: _etherscan_chunk(8453, address, a, b, key)
+        ekey = os.environ.get("ETHERSCAN_API_KEY")
+        if ikey:
+            fetch = lambda a, b: _infura_chunk(address, a, b, ikey)
+            # 100k span, split on timeout/>10k results; 0.5s between
+            # requests keeps us at <=2 req/s (Infura free: ~500
+            # credits/s, getLogs = 255 credits).
+            span, cap, delay, label = 100_000, 10_000, 0.5, "Infura free tier"
         elif tkey:
             fetch = lambda a, b: _tenderly_chunk(address, a, b, tkey)
+            span, cap, delay, label = 500_000, 1_000, 0.25, "Tenderly gateway key"
+        elif ekey:
+            fetch = lambda a, b: _etherscan_chunk(8453, address, a, b, ekey)
+            span, cap, delay, label = 500_000, 1_000, 0.25, "Etherscan V2 indexer key"
         else:
-            return None, "no ETHERSCAN_API_KEY; contract-state fallback"
+            return None, ("no INFURA_API_KEY (nor Tenderly/Etherscan key); "
+                          "contract-state fallback")
     else:
         return None, "unsupported chain"
     cache_dir = os.path.join(root, ".scan-cache"); os.makedirs(cache_dir, exist_ok=True)
@@ -429,7 +471,7 @@ def scan_indexer_events(root, chain, end_block):
             try:
                 rec = json.loads(line); done[(rec["from"], rec["to"])] = rec["logs"]
             except Exception: pass
-    span, b = 500_000, EVENT_LOG_START[chain]
+    b = EVENT_LOG_START[chain]
     with open(cache_path, "a") as ckpt:
         while b <= end_block:
             e = min(b + span - 1, end_block)
@@ -437,10 +479,11 @@ def scan_indexer_events(root, chain, end_block):
                 logs.extend(done[(b, e)]); b = e + 1; continue
             try:
                 chunk = fetch(b, e)
-                # Indexer getLogs caps results (Etherscan: 1000) without
-                # an error; a full page may be truncated, so split and
-                # refetch rather than checkpoint incomplete logs.
-                if len(chunk) >= 1000 and span > 1_000:
+                # Provider getLogs caps results (Etherscan: 1,000;
+                # Infura: 10,000) without an error; a full page may
+                # be truncated, so split and refetch rather than
+                # checkpoint incomplete logs.
+                if len(chunk) >= cap and span > 1_000:
                     span //= 2
                     print(f"{chain} logs: {len(chunk)} results may be "
                           f"truncated, span->{span}", file=sys.stderr)
@@ -453,8 +496,9 @@ def scan_indexer_events(root, chain, end_block):
                 raise
             ckpt.write(json.dumps({"from": b, "to": e, "logs": chunk}) + "\n"); ckpt.flush()
             logs.extend(chunk); b = e + 1
-            time.sleep(0.25)  # free-tier rate limits
-    return aggregate_events(logs)
+            time.sleep(delay)  # free-tier rate limits (Infura: <=2 req/s)
+    agg, counts = aggregate_events(logs)
+    return agg, f"event logs via {label}, counts={counts}"
 
 
 def scan_chain(name, cfg):
@@ -708,7 +752,7 @@ def main():
             agg, info = None, f"indexer scan failed ({str(e)[:120]}); contract-state fallback"
         if agg is not None:
             event_chains[chain] = agg
-            event_sources[chain] = f"event logs via indexer key, counts={info}"
+            event_sources[chain] = info  # "event logs via <provider>, counts={...}"
         else:
             event_sources[chain] = info
         print(f"{chain} funded/paid/earned source: {event_sources[chain]}", file=sys.stderr)
@@ -752,6 +796,19 @@ def main():
                               else "state-includes-moderated-hidden-or-canceled-items-api-hides"})
     total_fields = compared_fields
     matched = sum(match.values())
+    if "base" in event_chains:
+        base_note = ("Base funded/paid/earned also from event logs "
+                     f"({event_sources['base']}; Etherscan V2 free tier denies "
+                     "Base chain 8453, so Base logs come via Infura free tier "
+                     "eth_getLogs in 100k-block adaptive chunks). ")
+    else:
+        base_note = (f"Base: {event_sources['base']} — Etherscan V2 free tier "
+                     "denies Base chain 8453 ('Free API access is not supported "
+                     "for this chain') and free public RPCs cap eth_getLogs at "
+                     "10-100 blocks; set the INFURA_API_KEY secret (Infura Core "
+                     "free) to scan Base event logs. State participants lose "
+                     "canceled/refunded history, hence remaining funded/paid "
+                     "differences. ")
     reconcile = {
         "status": "complete",
         "generatedAt": now,
@@ -765,11 +822,7 @@ def main():
                 "are not compared directly). Funded/paid/earned: Arbitrum from event logs "
                 "(all-time incl. canceled/refunded, matching API fundedByProfile; official "
                 "Arbitrum RPC serves 5M-block log ranges without a key); per-chain sources "
-                "are in fundedPaidEarnedSources (mainnet: Etherscan V2 event logs via indexer "
-                "key; Base: contract-state fallback because Etherscan V2 free tier denies "
-                "Base chain 8453 — 'Free API access is not supported for this chain' — and "
-                "free RPCs cap eth_getLogs at 10-100 blocks; state participants lose "
-                "canceled/refunded history, hence remaining funded/paid differences). "
+                "are in fundedPaidEarnedSources. " + base_note +
                 "claimsSubmitted: state includes moderated/hidden claims the API hides — "
                 "kept honest, not trimmed to match. Denominator: comparable fields only "
                 f"({total_fields} of {6 * compared} possible; fields whose API value could "

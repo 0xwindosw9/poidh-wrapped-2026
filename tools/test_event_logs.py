@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Dry/mock test: aggregate_events + no-key fallback labelling.
 Run: python3 tools/test_event_logs.py  (no network, no keys)"""
-import os, sys
+import os, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-os.environ.pop("ETHERSCAN_API_KEY", None); os.environ.pop("TENDERLY_ACCESS_KEY", None)
+for k in ("ETHERSCAN_API_KEY", "TENDERLY_ACCESS_KEY", "INFURA_API_KEY"):
+    os.environ.pop(k, None)
 import scan_onchain as so
 def topic_addr(a): return "0x" + "0" * 24 + a[2:]
 def topic_uint(n): return "0x" + format(n, "064x")
@@ -24,4 +25,80 @@ assert counts == {"BountyCreated": 1, "BountyJoined": 1, "WithdrawFromOpenBounty
 for chain in ("mainnet", "base"):
     agg2, reason = so.scan_indexer_events("/tmp", chain, 99999999)
     assert agg2 is None and "fallback" in reason, (chain, reason)
+assert "INFURA_API_KEY" in so.scan_indexer_events("/tmp", "base", 99999999)[1]
+os.environ["INFURA_API_KEY"] = ""  # empty secret (unset in Actions) = no key
+assert so.scan_indexer_events("/tmp", "base", 99999999)[0] is None
 print("mock event-log test OK:", counts, "| no-key fallback labelled for mainnet+base")
+
+# --- Infura Base path (mock transport, no network) ---
+real_post, real_sleep = so.http_post_json, so.time.sleep
+delays = []
+so.time.sleep = lambda s: delays.append(s)
+try:
+    os.environ.update(INFURA_API_KEY="testkey123", ETHERSCAN_API_KEY="ek",
+                      TENDERLY_ACCESS_KEY="tk")  # Infura must win for Base
+    calls = []
+    def fake_post(url, payload, timeout=60):
+        calls.append((url, payload))
+        assert url == "https://base-mainnet.infura.io/v3/testkey123", url
+        p = payload["params"][0]
+        assert payload["method"] == "eth_getLogs"
+        assert p["address"] == so.CHAINS["base"]["contract"]
+        frm, to = int(p["fromBlock"], 16), int(p["toBlock"], 16)
+        assert to - frm + 1 <= 100_000, (frm, to)  # initial span 100k
+        return {"result": logs if frm == so.EVENT_LOG_START["base"] else []}
+    so.http_post_json = fake_post
+    with tempfile.TemporaryDirectory() as root:
+        end = so.EVENT_LOG_START["base"] + 250_000
+        agg3, label = so.scan_indexer_events(root, "base", end)
+        assert len(calls) == 3, calls  # 100k + 100k + 50,001
+        assert agg3[A]["paidWei"] == 1000 and agg3[B]["earnedNetWei"] == 1462
+        assert label.startswith("event logs via Infura free tier"), label
+        assert delays and all(d == 0.5 for d in delays), delays  # <=2 req/s
+        ckpt = os.path.join(root, ".scan-cache", "base-logs.jsonl")
+        assert len(open(ckpt).readlines()) == 3
+        calls.clear()  # checkpoint reuse: second run fetches nothing
+        agg4, _ = so.scan_indexer_events(root, "base", end)
+        assert calls == [] and agg4[B]["paidWei"] == 300
+    # adaptive split on error, then success at half span
+    spans = []
+    def flaky_post(url, payload, timeout=60):
+        p = payload["params"][0]
+        spans.append(int(p["toBlock"], 16) - int(p["fromBlock"], 16) + 1)
+        if len(spans) == 1: raise RuntimeError("query timeout")
+        return {"result": []}
+    so.http_post_json = flaky_post
+    with tempfile.TemporaryDirectory() as root:
+        so.scan_indexer_events(root, "base", so.EVENT_LOG_START["base"] + 99_999)
+        assert spans == [100_000, 50_000, 50_000], spans
+    # truncation guard: full 10,000-result page splits, never checkpoints
+    spans.clear()
+    def full_post(url, payload, timeout=60):
+        p = payload["params"][0]
+        spans.append(int(p["toBlock"], 16) - int(p["fromBlock"], 16) + 1)
+        return {"result": [{"topics": ["0x" + "00" * 32], "data": "0x"}] * 10_000
+                if len(spans) == 1 else []}
+    so.http_post_json = full_post
+    with tempfile.TemporaryDirectory() as root:
+        so.scan_indexer_events(root, "base", so.EVENT_LOG_START["base"] + 99_999)
+        assert spans == [100_000, 50_000, 50_000], spans
+    # key redaction: transport/RPC errors never leak the key
+    so.http_post_json = lambda *a, **k: (_ for _ in ()).throw(
+        RuntimeError("curl failed https://base-mainnet.infura.io/v3/testkey123"))
+    try:
+        so._infura_chunk(so.CHAINS["base"]["contract"], 1, 2, "testkey123")
+        raise AssertionError("expected RuntimeError")
+    except RuntimeError as ex:
+        assert "testkey123" not in str(ex) and "<INFURA_API_KEY>" in str(ex)
+    so.http_post_json = lambda *a, **k: {"error": {"message": "bad key testkey123"}}
+    try:
+        so._infura_chunk(so.CHAINS["base"]["contract"], 1, 2, "testkey123")
+        raise AssertionError("expected RuntimeError")
+    except RuntimeError as ex:
+        assert "testkey123" not in str(ex)
+finally:
+    so.http_post_json, so.time.sleep = real_post, real_sleep
+    for k in ("ETHERSCAN_API_KEY", "TENDERLY_ACCESS_KEY", "INFURA_API_KEY"):
+        os.environ.pop(k, None)
+print("mock Infura Base test OK: 100k chunks, checkpoint reuse, adaptive "
+      "split on error + 10k cap, <=2 req/s, key redacted, Infura priority")
