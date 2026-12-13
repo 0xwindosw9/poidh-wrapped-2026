@@ -75,18 +75,35 @@ tomorrow's snapshot: a claim submitted today is in your wrap today.
 
 Underneath, `tools/scan_onchain.py` reads the **full PoidhV3 contract
 state** on Ethereum (`0xE731…4232`), Arbitrum and Base (`0x5555…1719`,
-verified on Sourcify, 2.5% fee) at pinned snapshot blocks: every bounty,
-claim and participant struct, completeness-gated — the scan exits nonzero
-if any id in `[0, counter)` is unaccounted for. Why state reads instead of
-event logs: free public RPCs cap `eth_getLogs` at 50k blocks and refuse
-archive ranges (Arbitrum spans ~120M blocks in 2026); contract state is
-the same truth the logs wrote, readable in full. Outputs: `onchain.json`
-(posted-vs-counted totals, integrity, contract-behaviour checks:
-claim→bounty joins, accepted-claim consistency, participants-sum-equals-
-pot, vote majority-of-cast, payout+fee=pot) and `reconcile.json` (top-50
-active wallets, contract state vs poidh.xyz field by field, every
-difference classified and published). A GitHub Action refreshes both
-daily alongside the population scan.
+verified on Sourcify, 2.5% fee) at pinned snapshot blocks via Multicall3:
+every bounty, claim and participant struct, completeness-gated — the scan
+exits nonzero if any id in `[0, counter)` is unaccounted for. Why state
+reads instead of event logs: free public RPCs cap `eth_getLogs` at 50k
+blocks and refuse archive ranges (Arbitrum spans ~120M blocks in 2026);
+contract state is the same truth the logs wrote, readable in full.
+A GitHub Action refreshes both scans daily alongside the population scan.
+
+**Proof, latest complete run (2026-12-13):**
+[`onchain.json`](onchain.json) · [`reconcile.json`](reconcile.json)
+
+- Posted to v3, all-time: **830 bounties / 6,466 claims**;
+  `everyIdAccounted: true`, failures: none.
+- Checks: claim→bounty joins **6,466/6,466** · accepted-claim consistency
+  **516/516** · payout+fee=pot **516/516** · participants-sum=pot **89/89**.
+  Vote majority-of-cast is **0/0, honestly not claimed**: the
+  `bountyVotingTracker` state reads all-zero for every bounty at snapshot
+  (not retained after resolution), so the vote rule cannot be re-verified
+  from contract state.
+- Reconcile: the 50 most active wallets, contract state vs poidh.xyz
+  (like-for-like, v3 only) — **216/300 fields match exactly (72.0%)**;
+  all 84 differences are published and classified in `reconcile.json`
+  (60 API-list items state does not attribute, 24 state items the API
+  hides as moderated/canceled). Created/won match 49/50 each; funded/paid
+  definitions are the main drag (25/50 each).
+- Counted 2026 view (population snapshot, same day): **627 live bounties /
+  5,783 claims / 1,334 claimants** — non-canceled, as poidh displays it.
+  Posted-vs-counted both labelled; the gap is canceled (193 bounties,
+  250 claims) + moderated/hidden items, not missing data.
 
 Honest limits: contract state is v3-only and includes canceled/moderated
 items, so it will differ from poidh.xyz where pre-v3 history or moderation
