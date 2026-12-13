@@ -3,6 +3,10 @@ on:
   schedule: [{cron: "17 3 * * *"}]
   workflow_dispatch:
 permissions: {contents: write}
+# Serialize snapshot runs so two scans never race each other's push.
+# (Manual commits landing mid-run are handled by the retry loop in
+# the commit step below.)
+concurrency: {group: refresh-snapshots, cancel-in-progress: false}
 jobs:
   scan:
     runs-on: ubuntu-latest
@@ -39,13 +43,38 @@ jobs:
         if: always()
         run: |
           git config user.name "wrapped-bot"; git config user.email "bot@users.noreply.github.com"
-          git add population.json population.csv onchain.json reconcile.json
-          if git diff --cached --quiet; then
-            echo "no snapshot changes to commit"
-          else
+          # Run #5 (2026-12-13) failed here: the scans succeeded, but
+          # commits e0adca0/8a05af8 landed on main while the scan was
+          # running, so a plain `git push` from the stale checkout was
+          # rejected non-fast-forward and the snapshots were lost with
+          # the runner. Fix: stash the generated snapshots outside the
+          # repo, reset onto the current origin/main, restore only the
+          # snapshot files, commit, and push — retrying if main moves
+          # again mid-push. Snapshot files are whole-file generated, so
+          # restoring them over the new main is deterministic (no merge
+          # conflicts), and upstream non-snapshot commits are preserved.
+          mkdir -p /tmp/snapshots
+          cp population.json population.csv onchain.json reconcile.json /tmp/snapshots/
+          for attempt in 1 2 3 4 5; do
+            git fetch origin "+refs/heads/main:refs/remotes/origin/main"
+            git reset --hard origin/main
+            cp /tmp/snapshots/population.json /tmp/snapshots/population.csv \
+               /tmp/snapshots/onchain.json /tmp/snapshots/reconcile.json .
+            git add population.json population.csv onchain.json reconcile.json
+            if git diff --cached --quiet; then
+              echo "snapshots already match origin/main, nothing to commit"
+              exit 0
+            fi
             git commit -m "refresh population + onchain snapshots"
-            git push
-          fi
+            if git push origin HEAD:main; then
+              echo "snapshots pushed (attempt $attempt)"
+              exit 0
+            fi
+            echo "push rejected — main moved during attempt $attempt, retrying"
+            sleep $((attempt * 5))
+          done
+          echo "::error::Snapshot push rejected 5 times (main kept moving). Generated snapshots were not landed; re-run the workflow."
+          exit 1
       - name: Surface population failure (data above already landed)
         if: always() && steps.population.outcome == 'failure'
         run: |
