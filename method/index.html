@@ -1,0 +1,44 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Method & proof — poidh Wrapped 2026</title>
+<meta name="description" content="How every number is counted. Built for poidh bounty #1592.">
+<meta property="og:title" content="Method & proof — poidh Wrapped 2026">
+<meta property="og:description" content="How every number is counted. Built for poidh bounty #1592.">
+<meta property="og:image" content="https://0xwindosw9.github.io/poidh-wrapped-2026/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<style>:root{--bg:#0d0b08;--card:#171310;--ink:#f5ead9;--dim:#b8a88f;--amber:#ffb224;--teal:#2ee6c8;--line:#33291d}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:ui-rounded,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:880px;margin:0 auto;padding:20px 16px 60px}h1{font-size:clamp(32px,7vw,54px);margin:8px 0;line-height:1.05}h1 .rank{color:var(--amber)}
+.kicker{letter-spacing:.35em;font-size:12px;color:var(--amber);text-transform:uppercase;text-align:center}
+header{text-align:center;padding:30px 0 6px}.sub{color:var(--dim);font-size:17px;max-width:600px;margin:10px auto;line-height:1.5}
+nav{text-align:center;margin:10px 0;font-size:15px}a{color:var(--teal)}
+.slide{background:linear-gradient(160deg,#1e1710,#120e0a);border:1px solid var(--line);border-radius:22px;padding:30px 26px;margin:18px 0}
+.eyebrow{letter-spacing:.3em;font-size:11px;color:var(--amber);text-transform:uppercase}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:16px}
+.stat{background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:16px;padding:16px}.stat b{font-size:30px;display:block}.stat span{color:var(--dim);font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:9px 6px;border-bottom:1px solid var(--line);text-align:left}
+tr.me td{background:rgba(255,178,36,.12);font-weight:700}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}.tabs button{background:var(--card);color:var(--dim);border:1px solid var(--line);padding:9px 16px;font-size:14px;border-radius:14px;cursor:pointer;font-weight:800}
+.tabs button.on{background:var(--amber);color:#1a1206}
+.lb-pfp{width:28px;height:28px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:8px;background:#2a2118}
+form{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0}input{flex:1;min-width:200px;background:var(--card);border:2px solid var(--line);border-radius:14px;color:var(--ink);padding:14px 16px;font-size:16px}
+button.go{background:var(--amber);color:#1a1206;border:0;border-radius:14px;padding:14px 22px;font-size:16px;font-weight:800;cursor:pointer}
+.heat{display:grid;grid-template-columns:repeat(12,1fr);gap:5px;margin-top:14px}.heat div{aspect-ratio:1;border-radius:6px;background:#2a2118;display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--dim)}
+.method{font-size:15px;line-height:1.65;color:var(--dim)}.method b{color:var(--ink)}
+footer{color:var(--dim);font-size:14px;text-align:center;margin-top:40px;line-height:1.7}
+</style></head><body><div class="wrap">
+<header><div class="kicker">pics or it didn't happen</div>
+<nav><a href="../">Wrap my 2026</a> · <a href="../all/">2026 for everyone</a> · <a href="../leaderboard/">Leaderboard</a> · <a href="../vs/">Compare rivals</a> · <a href="../method/">Method &amp; proof</a></nav></header>
+<header><h1>Method <span class="rank">&amp; proof</span></h1><p class="sub">How every number is counted, and the contract-state evidence underneath.</p></header><section class="slide"><div class="method" id="out">Loading proof…</div></section>
+<footer>Built for <a href="https://poidh.xyz/base/bounty/1592">poidh bounty #1592</a> · open source (MIT) · read-only, never asks you to sign anything.</footer>
+</div><script>const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+Promise.all([fetch('../onchain.json').then(r=>r.json()).catch(()=>null),fetch('../reconcile.json').then(r=>r.json()).catch(()=>null),fetch('../population.json').then(r=>r.json()).catch(()=>null)]).then(([o,r,p])=>{
+let h=`<p><b>Your wrap</b> is read live from poidh.xyz public JSON — numbers match your poidh profile exactly, right now, including pre-v3 history poidh shows. No waiting for tomorrow's snapshot. Moderated/canceled entries poidh hides don't inflate anyone.</p>
+<p><b>Ranking</b> = full scan of every 2026 bounty ID on Ethereum, Arbitrum &amp; Base, non-canceled, denominators always shown, ties share a rank. Dataset: <a href="../population.json">population.json</a> · <a href="../population.csv">population.csv</a>.</p>`;
+if(o){const chk=Object.entries(o.checks||{}).map(([k,v])=>`${k} <b>${v.pass}/${v.total}</b>`).join(' · ')||'pending first complete run';
+h+=`<p><b>Engine:</b> full PoidhV3 contract-state read at pinned blocks (${Object.entries(o.contracts).map(([c,v])=>esc(c)+' block '+v.snapshotBlock.toLocaleString()).join(' · ')}). Posted to v3 all-time: <b>${o.totals.postedBounties} bounties, ${o.totals.postedClaims.toLocaleString()} claims</b> (includes canceled + moderated + pre-2026 — that's why it's bigger than the counted 2026 view; both numbers labelled, neither hidden). Completeness gate: ${o.integrity&&o.integrity.everyIdAccounted?'<b>every id accounted</b>':'see onchain.json'}. Contract-behaviour checks: ${chk}. Raw: <a href="../onchain.json">onchain.json</a>, scanner <code>tools/scan_onchain.py</code> (daily GitHub Action).</p>`;}
+if(r&&r.walletsCompared)h+=`<p><b>Reconcile:</b> contract state vs poidh.xyz for the ${r.walletsCompared} most active wallets — <b>${r.matchPct}% of fields match exactly</b> (${r.fieldsMatched}/${r.fieldsTotal}). Every difference published with classification in <a href="../reconcile.json">reconcile.json</a>.</p>`;
+else h+=`<p><b>Reconcile:</b> top-50 wallet field-by-field comparison runs in the daily scanner; results land in <a href="../reconcile.json">reconcile.json</a>.</p>`;
+h+=`<p><b>Honest limits:</b> ETH gross with net-after-2.5%-fee alongside; DEGEN separate; win rate decided-only; Farcaster mini-app manifest is served but account association needs the owner's Farcaster signature, so it is left honestly unsigned rather than faked.</p>`;
+document.querySelector('#out').innerHTML=h;});
+</script></body></html>
