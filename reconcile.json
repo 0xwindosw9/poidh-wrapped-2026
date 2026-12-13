@@ -1,7 +1,7 @@
 {
  "status": "complete",
- "generatedAt": 1797154602,
- "populationSnapshotGeneratedAt": 1797149474,
+ "generatedAt": 1797166740,
+ "populationSnapshotGeneratedAt": 1797166638,
  "walletsCompared": 50,
  "fieldsPerWallet": [
   "bountiesCreated",
@@ -11,16 +11,16 @@
   "ethEarnedNet",
   "ethPaid"
  ],
- "fieldsMatched": 218,
- "fieldsTotal": 300,
- "matchPct": 72.7,
+ "fieldsMatched": 220,
+ "fieldsTotal": 292,
+ "matchPct": 75.3,
  "matchByField": {
   "bountiesCreated": {
    "matched": 49,
    "of": 50
   },
   "bountiesFunded": {
-   "matched": 26,
+   "matched": 29,
    "of": 50
   },
   "claimsSubmitted": {
@@ -32,11 +32,11 @@
    "of": 50
   },
   "ethEarnedNet": {
-   "matched": 37,
+   "matched": 33,
    "of": 50
   },
   "ethPaid": {
-   "matched": 26,
+   "matched": 29,
    "of": 50
   }
  },
@@ -46,12 +46,17 @@
   "BountyJoined": 62,
   "WithdrawFromOpenBounty": 2
  },
+ "fundedPaidEarnedSources": {
+  "arbitrum": "event logs (official RPC, no key)",
+  "mainnet": "event logs via indexer key, counts={'BountyCreated': 54, 'ClaimAccepted': 34, 'BountyJoined': 104, 'WithdrawFromOpenBounty': 4}",
+  "base": "indexer scan failed (NOTOK: Free API access is not supported for this chain. Please upgrade your api plan for full chain coverage. https://et); contract-state fallback"
+ },
  "note": "Like-for-like v3-only: contract state vs poidh.xyz account arrays filtered to protocolVersion=v3 (API summary/totals are all-time incl. pre-v3, so they are not compared directly). Funded/paid/earned: Arbitrum from event logs (all-time incl. canceled/refunded, matching API fundedByProfile; official Arbitrum RPC serves 5M-block log ranges without a key), Base/mainnet from contract state (free RPCs cap eth_getLogs at 10-100 blocks or require archive tokens, so full log history there needs indexer API keys; state participants lose canceled/refunded history, hence remaining funded/paid differences). claimsSubmitted: state includes moderated/hidden claims the API hides \u2014 kept honest, not trimmed to match. Denominator unchanged: 6 fields x 50 wallets. Every difference is published and classified. App wrap numbers use the live API so they match poidh.xyz exactly, right now \u2014 no waiting for tomorrow's snapshot.",
  "differences": [
   {
    "address": "0x10fc964ef70c8467cd8c53e9ed9347422adf96a8",
    "field": "bountiesFunded",
-   "contractState": 304,
+   "contractState": 310,
    "poidhXyzV3": 341,
    "exampleClaimTx": "0x1bc17595bf7ca43bac9770e588fd9cc04949979b4df81c9e5051db36786c12af",
    "classification": "api-v3-list-includes-items-state-does-not-attribute"
@@ -75,7 +80,7 @@
   {
    "address": "0x10fc964ef70c8467cd8c53e9ed9347422adf96a8",
    "field": "ethEarnedNet",
-   "contractState": 0.00195,
+   "contractState": 0.002925,
    "poidhXyzV3": 0.000975,
    "exampleClaimTx": "0x1bc17595bf7ca43bac9770e588fd9cc04949979b4df81c9e5051db36786c12af",
    "classification": "state-includes-moderated-hidden-or-canceled-items-api-hides"
@@ -83,7 +88,7 @@
   {
    "address": "0x10fc964ef70c8467cd8c53e9ed9347422adf96a8",
    "field": "ethPaid",
-   "contractState": 1.414347,
+   "contractState": 1.455247,
    "poidhXyzV3": 1.645687,
    "exampleClaimTx": "0x1bc17595bf7ca43bac9770e588fd9cc04949979b4df81c9e5051db36786c12af",
    "classification": "api-v3-list-includes-items-state-does-not-attribute"
@@ -91,7 +96,7 @@
   {
    "address": "0x4200ac338555e25b20c8fe82ac02a5c8d4e5a5b4",
    "field": "bountiesFunded",
-   "contractState": 271,
+   "contractState": 278,
    "poidhXyzV3": 306,
    "exampleClaimTx": "0xb221ce3ccb418cc376c27353e4836bbadfc3e62a62316f79f32fe327ba8fdd26",
    "classification": "api-v3-list-includes-items-state-does-not-attribute"
@@ -99,7 +104,7 @@
   {
    "address": "0x4200ac338555e25b20c8fe82ac02a5c8d4e5a5b4",
    "field": "ethPaid",
-   "contractState": 2.93893,
+   "contractState": 3.13803,
    "poidhXyzV3": 3.56818,
    "exampleClaimTx": "0xb221ce3ccb418cc376c27353e4836bbadfc3e62a62316f79f32fe327ba8fdd26",
    "classification": "api-v3-list-includes-items-state-does-not-attribute"
@@ -107,7 +112,7 @@
   {
    "address": "0x171718d134ea16d5be3906fc5422fa1450fc0bff",
    "field": "bountiesFunded",
-   "contractState": 5,
+   "contractState": 6,
    "poidhXyzV3": 7,
    "exampleClaimTx": "0x86bdd4a6e0aa9418d35d425ecd165be8778762887a80db8c61b976dadf842f17",
    "classification": "api-v3-list-includes-items-state-does-not-attribute"
@@ -123,7 +128,7 @@
   {
    "address": "0x171718d134ea16d5be3906fc5422fa1450fc0bff",
    "field": "ethPaid",
-   "contractState": 0.0054,
+   "contractState": 0.0066,
    "poidhXyzV3": 0.0076,
    "exampleClaimTx": "0x86bdd4a6e0aa9418d35d425ecd165be8778762887a80db8c61b976dadf842f17",
    "classification": "api-v3-list-includes-items-state-does-not-attribute"
@@ -154,14 +159,6 @@
   },
   {
    "address": "0xd34f10e24ecce7b943aaa859460d7cd5c6e50f60",
-   "field": "ethEarnedNet",
-   "contractState": 0.07884435,
-   "poidhXyzV3": 0.07981935000000001,
-   "exampleClaimTx": "0xbf1cb3f0c7396a8994cefbad98544f0ff578785a1d2b1485b7847c442f2abb12",
-   "classification": "api-v3-list-includes-items-state-does-not-attribute"
-  },
-  {
-   "address": "0xd34f10e24ecce7b943aaa859460d7cd5c6e50f60",
    "field": "ethPaid",
    "contractState": 0.0025,
    "poidhXyzV3": 0.0065,
@@ -179,7 +176,7 @@
   {
    "address": "0x07bd76c8f0a6d3c5b54780f30ebd5a612527b278",
    "field": "bountiesFunded",
-   "contractState": 35,
+   "contractState": 36,
    "poidhXyzV3": 34,
    "exampleClaimTx": "0x9d134ff44e949219f4a8404b2b08052a360dc1ac91902c2c375ef646afe7f6ff",
    "classification": "state-includes-moderated-hidden-or-canceled-items-api-hides"
@@ -195,7 +192,7 @@
   {
    "address": "0x07bd76c8f0a6d3c5b54780f30ebd5a612527b278",
    "field": "ethPaid",
-   "contractState": 0.13505,
+   "contractState": 0.13605,
    "poidhXyzV3": 0.13405,
    "exampleClaimTx": "0x9d134ff44e949219f4a8404b2b08052a360dc1ac91902c2c375ef646afe7f6ff",
    "classification": "state-includes-moderated-hidden-or-canceled-items-api-hides"
@@ -205,14 +202,6 @@
    "field": "bountiesFunded",
    "contractState": 0,
    "poidhXyzV3": 4,
-   "exampleClaimTx": "0x28c829dd5df5a4ec53ca0c06e534a239e0b05d293c02c110f5145348a1653509",
-   "classification": "api-v3-list-includes-items-state-does-not-attribute"
-  },
-  {
-   "address": "0x2481e29895b43e87e547a50fb0bb5aa1e70585eb",
-   "field": "ethEarnedNet",
-   "contractState": 0.07537725,
-   "poidhXyzV3": 0.07635224999999998,
    "exampleClaimTx": "0x28c829dd5df5a4ec53ca0c06e534a239e0b05d293c02c110f5145348a1653509",
    "classification": "api-v3-list-includes-items-state-does-not-attribute"
   },
@@ -297,22 +286,6 @@
    "classification": "api-v3-list-includes-items-state-does-not-attribute"
   },
   {
-   "address": "0x5dc697f2799bd232cad2d479c379ff305b699f9b",
-   "field": "bountiesFunded",
-   "contractState": 0,
-   "poidhXyzV3": 1,
-   "exampleClaimTx": "0xd9c00b899954a27368ff846b2054ab67b6e68932256f52db72ae4c194882d8e8",
-   "classification": "api-v3-list-includes-items-state-does-not-attribute"
-  },
-  {
-   "address": "0x5dc697f2799bd232cad2d479c379ff305b699f9b",
-   "field": "ethPaid",
-   "contractState": 0.0,
-   "poidhXyzV3": 0.01,
-   "exampleClaimTx": "0xd9c00b899954a27368ff846b2054ab67b6e68932256f52db72ae4c194882d8e8",
-   "classification": "api-v3-list-includes-items-state-does-not-attribute"
-  },
-  {
    "address": "0x335aa55c12b260e604d93cb0b0895bb13a4e93e3",
    "field": "bountiesFunded",
    "contractState": 0,
@@ -359,14 +332,6 @@
    "poidhXyzV3": 35,
    "exampleClaimTx": "0x859983b63c57ff6303d56ebf865f8406382e3e657c5338baca2f8ee1bebb4faf",
    "classification": "state-includes-moderated-hidden-or-canceled-items-api-hides"
-  },
-  {
-   "address": "0x59b4f414c9e50fd8c61d0508e7644657f7744591",
-   "field": "ethEarnedNet",
-   "contractState": 0.00858,
-   "poidhXyzV3": 0.009555000000000001,
-   "exampleClaimTx": "0x859983b63c57ff6303d56ebf865f8406382e3e657c5338baca2f8ee1bebb4faf",
-   "classification": "api-v3-list-includes-items-state-does-not-attribute"
   },
   {
    "address": "0xd175f211ec6afb9a582ed67b8c2e650952aca82f",
@@ -425,22 +390,6 @@
    "classification": "state-includes-moderated-hidden-or-canceled-items-api-hides"
   },
   {
-   "address": "0x96e9025466a3e15dc2c3b28c1c6c71523a93f703",
-   "field": "bountiesFunded",
-   "contractState": 1,
-   "poidhXyzV3": 2,
-   "exampleClaimTx": "0xfd2dd3350d13ff30699801c5e35b8e6bd7be1f0decc7f0e9a3858f1abc7aa56f",
-   "classification": "api-v3-list-includes-items-state-does-not-attribute"
-  },
-  {
-   "address": "0x96e9025466a3e15dc2c3b28c1c6c71523a93f703",
-   "field": "ethPaid",
-   "contractState": 0.001,
-   "poidhXyzV3": 0.011,
-   "exampleClaimTx": "0xfd2dd3350d13ff30699801c5e35b8e6bd7be1f0decc7f0e9a3858f1abc7aa56f",
-   "classification": "api-v3-list-includes-items-state-does-not-attribute"
-  },
-  {
    "address": "0x76b9d2f5bf9b1661f135c230f3bc7843ada11bc7",
    "field": "claimsSubmitted",
    "contractState": 35,
@@ -454,30 +403,6 @@
    "contractState": 0.0233025,
    "poidhXyzV3": 0.0506025,
    "exampleClaimTx": "0x80d14df80cafd88d6695e7d2537c7b70c700c82bf6e20ebd6d49e6b9d0590d1a",
-   "classification": "api-v3-list-includes-items-state-does-not-attribute"
-  },
-  {
-   "address": "0x5e4e5ea537ce7e79b8a0fc4f0cb520e9b8b5dae5",
-   "field": "bountiesFunded",
-   "contractState": 1,
-   "poidhXyzV3": 2,
-   "exampleClaimTx": "0x86ce019fe2e970208aaf7bc79ac67c3b6ea477d2248e7fce2c40388ac079c197",
-   "classification": "api-v3-list-includes-items-state-does-not-attribute"
-  },
-  {
-   "address": "0x5e4e5ea537ce7e79b8a0fc4f0cb520e9b8b5dae5",
-   "field": "ethEarnedNet",
-   "contractState": 0.0,
-   "poidhXyzV3": 0.4875,
-   "exampleClaimTx": "0x86ce019fe2e970208aaf7bc79ac67c3b6ea477d2248e7fce2c40388ac079c197",
-   "classification": "api-v3-list-includes-items-state-does-not-attribute"
-  },
-  {
-   "address": "0x5e4e5ea537ce7e79b8a0fc4f0cb520e9b8b5dae5",
-   "field": "ethPaid",
-   "contractState": 0.0013,
-   "poidhXyzV3": 0.0113,
-   "exampleClaimTx": "0x86ce019fe2e970208aaf7bc79ac67c3b6ea477d2248e7fce2c40388ac079c197",
    "classification": "api-v3-list-includes-items-state-does-not-attribute"
   },
   {
@@ -609,6 +534,22 @@
    "classification": "api-v3-list-includes-items-state-does-not-attribute"
   },
   {
+   "address": "0x3fa92c59e7add64a3bf1fb5bbbf32ee0758142bb",
+   "field": "bountiesFunded",
+   "contractState": 0,
+   "poidhXyzV3": 1,
+   "exampleClaimTx": "0x194c6066d2b7a2f634c0ae8ef08ebfcb5aa648f4f784b3ee3fc3fda9f82657a2",
+   "classification": "api-v3-list-includes-items-state-does-not-attribute"
+  },
+  {
+   "address": "0x3fa92c59e7add64a3bf1fb5bbbf32ee0758142bb",
+   "field": "ethPaid",
+   "contractState": 0.0,
+   "poidhXyzV3": 0.0023,
+   "exampleClaimTx": "0x194c6066d2b7a2f634c0ae8ef08ebfcb5aa648f4f784b3ee3fc3fda9f82657a2",
+   "classification": "api-v3-list-includes-items-state-does-not-attribute"
+  },
+  {
    "address": "0x21c1bef234cfad8780013d28ef54fcd934771cd0",
    "field": "bountiesFunded",
    "contractState": 0,
@@ -649,22 +590,6 @@
    "classification": "api-v3-list-includes-items-state-does-not-attribute"
   },
   {
-   "address": "0x3fa92c59e7add64a3bf1fb5bbbf32ee0758142bb",
-   "field": "bountiesFunded",
-   "contractState": 0,
-   "poidhXyzV3": 1,
-   "exampleClaimTx": "0xa0012a3e4c710c8aeb4fea9dbb3e2668d64db9ea32cdc0f159be180e3304c869",
-   "classification": "api-v3-list-includes-items-state-does-not-attribute"
-  },
-  {
-   "address": "0x3fa92c59e7add64a3bf1fb5bbbf32ee0758142bb",
-   "field": "ethPaid",
-   "contractState": 0.0,
-   "poidhXyzV3": 0.0023,
-   "exampleClaimTx": "0xa0012a3e4c710c8aeb4fea9dbb3e2668d64db9ea32cdc0f159be180e3304c869",
-   "classification": "api-v3-list-includes-items-state-does-not-attribute"
-  },
-  {
    "address": "0xaf21d6f747367fe099b59b75f0ab8f4fee4b35b9",
    "field": "claimsSubmitted",
    "contractState": 26,
@@ -675,7 +600,7 @@
   {
    "address": "0x59733c7cd78d08dab90368ad2cc09c8c81f097c0",
    "field": "bountiesFunded",
-   "contractState": 11,
+   "contractState": 12,
    "poidhXyzV3": 15,
    "exampleClaimTx": "0xa7b1ac3828efaefb31bbf5935f68e05556627b9bbe6b049c4aa9ebb2ac949177",
    "classification": "api-v3-list-includes-items-state-does-not-attribute"
@@ -683,7 +608,7 @@
   {
    "address": "0x59733c7cd78d08dab90368ad2cc09c8c81f097c0",
    "field": "ethPaid",
-   "contractState": 0.02991,
+   "contractState": 0.03171,
    "poidhXyzV3": 0.03971,
    "exampleClaimTx": "0xa7b1ac3828efaefb31bbf5935f68e05556627b9bbe6b049c4aa9ebb2ac949177",
    "classification": "api-v3-list-includes-items-state-does-not-attribute"
