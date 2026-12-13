@@ -83,7 +83,7 @@ blocks and refuse archive ranges (Arbitrum spans ~120M blocks in 2026);
 contract state is the same truth the logs wrote, readable in full.
 A GitHub Action refreshes both scans daily alongside the population scan.
 
-**Proof, latest complete run (2026-12-13):**
+**Proof, latest complete run (snapshot 2026-12-13 UTC; numbers below are that snapshot — the daily bot refreshes the JSON, which is authoritative):**
 [`onchain.json`](onchain.json) · [`reconcile.json`](reconcile.json)
 
 - Posted to v3, all-time: **830 bounties / 6,470 claims**;
@@ -108,7 +108,7 @@ A GitHub Action refreshes both scans daily alongside the population scan.
   there needs indexer API keys. State participants lose
   canceled/refunded history, hence the remaining funded/paid gap.
 - Counted 2026 view (population snapshot, same day): **627 live bounties /
-  5,783 claims / 1,334 claimants** — non-canceled, as poidh displays it.
+  5,783 claims / 1,417 wallets (1,334 claimants + issuers who never claimed)** — non-canceled, as poidh displays it.
   Posted-vs-counted both labelled; the gap is canceled (193 bounties,
   250 claims) + moderated/hidden items, not missing data.
 
@@ -121,3 +121,36 @@ signed `accountAssociation` is **unsigned** because the owner has no
 Farcaster account to sign it (and GitHub Pages project sites can't
 serve `/.well-known` at a domain root). So this is **not** a verified
 Farcaster mini-app and we don't claim otherwise.
+
+
+## Archetype distribution (snapshot 2026-12-13 UTC)
+
+Across all 1,417 ranked wallets in `population.csv`, applying the wrap's
+archetype rules (Patron approximated from posted-vs-earned in the open
+dataset; Ghosts are not in the ranked population by definition):
+Rising Hunter 73.4% · Certified Winner 14.5% · Quiet Issuer 5.1% ·
+Proof Sniper 3.5% · Relentless Hunter 1.8% · Patron 1.3% ·
+Bounty Baron 0.5%. Seven archetypes occur; the largest is 73%, and each
+wallet's archetype is shown with the data reason it was assigned.
+
+## Optional: Vercel mirror for per-wallet OG cards
+
+GitHub Pages serves this repo statically, so link previews show one
+static OG card. The repo is Vercel-ready: connect it in Vercel (no build
+command, output = repo root) and `api/og.js` serves a per-wallet
+1200×630 PNG (archetype + rank with denominator + pfp) while
+`share.html?w=0x…` injects that dynamic `og:image`. Until that mirror is
+connected we do not claim dynamic OG — the in-browser share PNG is the
+per-wallet card, shared as an attached file.
+
+## Optional: indexer keys for full event-log reconcile
+
+Arbitrum funded/paid/earned already come from event logs (no key
+needed). Base + mainnet log history needs indexer keys because free
+RPCs cap `eth_getLogs` at 10–100 blocks: set `ETHERSCAN_API_KEY`
+(Etherscan V2, mainnet) and `TENDERLY_ACCESS_KEY` + `TENDERLY_ACCOUNT` +
+`TENDERLY_PROJECT` (Tenderly gateway, Base) as GitHub Actions secrets
+and `tools/scan_onchain.py` picks them up automatically (adaptive
+chunks, per-chunk checkpoint cache, same completeness gate). Without
+keys those chains stay contract-state based and are labelled as such in
+`reconcile.json` — the denominator never silently changes.

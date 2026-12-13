@@ -1,0 +1,7 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [{ "source": "/share", "destination": "/api/share" }],
+  "headers": [
+    { "source": "/api/og", "headers": [{ "key": "Cache-Control", "value": "public, max-age=3600" }] }
+  ]
+}

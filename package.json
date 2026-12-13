@@ -1,0 +1,6 @@
+{
+  "name": "poidh-wrapped-2026",
+  "private": true,
+  "type": "module",
+  "dependencies": { "@vercel/og": "^0.6.3", "react": "^18.3.1" }
+}

@@ -36,12 +36,12 @@
   "postedBounties": 830,
   "postedClaims": 6470,
   "sentinelClaims": 3,
-  "bounties2026": 830,
-  "claimsOn2026Bounties": 6470,
   "acceptedClaims": 516,
   "potWeiAccepted": 12384301442525220000,
   "payoutWei": 12074693906462089500,
-  "feeWei": 309607536063130500
+  "feeWei": 309607536063130500,
+  "bountiesCreated2026OnchainInclCanceledModerated": 830,
+  "claimsOn2026BountiesOnchainInclCanceledModerated": 6470
  },
  "integrity": {
   "everyIdAccounted": true,
@@ -51,7 +51,8 @@
   "participantsSumEqualsPot": {
    "pass": 89,
    "total": 89,
-   "failures": []
+   "failures": [],
+   "note": "Denominator is only bounties whose pot is still live in state (participants present, no accepted claim yet, amount > 0): for resolved/canceled bounties the pot has drained or been refunded, so a participants-sum comparison is not meaningful there. 89 such live pots at snapshot, all 89 sum exactly."
   },
   "claimJoinsBounty": {
    "pass": 6470,
@@ -61,7 +62,8 @@
   "acceptedMatchesBounty": {
    "pass": 516,
    "total": 516,
-   "failures": []
+   "failures": [],
+   "note": "516 accepted claims onchain (all v3, incl. canceled/moderated items poidh hides) vs 510 completed in the counted 2026 API view (non-canceled, as displayed): the 6 difference is definition, not missing data."
   },
   "payoutPlusFeeEqualsPot": {
    "pass": 516,
@@ -90,5 +92,6 @@
    "apiCanceledClaims2026": 250,
    "note": "same definition gap; moderated/hidden claims exist onchain but not on poidh.xyz"
   }
- ]
+ ],
+ "totalsNote": "posted* = all-time v3 counters. *2026OnchainInclCanceledModerated = created in 2026 per contract timestamps, including canceled + moderated items poidh.xyz hides (API counted view: 820 created incl. 193 canceled, 627 live). Not all-time, not the counted view \u2014 labelled so the three numbers never contradict."
 }
