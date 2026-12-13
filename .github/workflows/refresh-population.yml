@@ -10,7 +10,12 @@ concurrency: {group: refresh-snapshots, cancel-in-progress: false}
 jobs:
   scan:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # 180, not 60: a cold Base event-log backfill is ~2,963 Infura
+    # chunks at the proven 0.45 req/s pacing (~110 min) on top of the
+    # population + contract-state scans. The 60-min cap killed that
+    # run mid-backfill (2026-12-13) before snapshots could land.
+    # Warm runs reuse .scan-cache and finish far sooner.
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
       # Restore/save split (panglima research 2026-12-13): the combined
@@ -38,6 +43,21 @@ jobs:
           POIDH_SCAN_MIN_INTERVAL: "1.0"
           POIDH_SCAN_WORKERS: "2"
         run: python3 tools/scan_population.py
+      # Checkpoint insurance: save whatever .scan-cache holds BEFORE
+      # the long onchain/Base backfill, under its own key (cache keys
+      # are immutable, so this cannot reuse the final save's key).
+      # If the job is later cancelled or hits the 180-min timeout and
+      # the final always() save below is cut off by the runner, this
+      # earlier checkpoint still landed and the next run restores it
+      # via the scan-cache- restore-key prefix.
+      - name: Save scan checkpoint cache (pre-onchain insurance)
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: actions/cache/save@v4
+        with:
+          path: .scan-cache
+          key: scan-cache-${{ github.run_id }}-pre-onchain
       - name: Onchain scan + reconcile (PoidhV3 contract state)
         if: always()
         env:
@@ -49,8 +69,17 @@ jobs:
           # falls back to contract state, labelled in reconcile.json.
           INFURA_API_KEY: ${{ secrets.INFURA_API_KEY }}
         run: python3 tools/scan_onchain.py
+      # if: always() also runs after a failure/cancel, so the Base
+      # chunks fetched before a cancel/timeout are checkpointed for
+      # the next run instead of refetched. continue-on-error +
+      # its own timeout keep a slow/failed save from blocking the
+      # artifact backup and commit steps below. (On a hard job
+      # timeout the runner may still cut this off — that is what
+      # the pre-onchain insurance save above is for.)
       - name: Save scan checkpoint cache (even if commit later fails)
         if: always()
+        continue-on-error: true
+        timeout-minutes: 10
         uses: actions/cache/save@v4
         with:
           path: .scan-cache
@@ -60,6 +89,8 @@ jobs:
       # artifact instead of dying with the ephemeral runner.
       - name: Upload snapshot artifact backup
         if: always()
+        continue-on-error: true
+        timeout-minutes: 10
         uses: actions/upload-artifact@v4
         with:
           name: snapshots-${{ github.run_id }}
