@@ -14,33 +14,88 @@ Open methodology: re-run any time to refresh. Definitions:
   - DEGEN-denominated bounties are counted separately, never in ETH sums.
 Canceled bounties/claims are tallied separately so anyone can reconcile
 our totals against raw on-chain counts that include them."""
-import csv, json, urllib.request, concurrent.futures, time, sys
+import csv, json, os, random, urllib.request, urllib.error, concurrent.futures, time, sys
 from collections import defaultdict
 
 CHAINS = {"mainnet": (1, 90), "arbitrum": (120, 400), "base": (920, 1700)}  # ID ranges covering 2026, 404s skipped
 Y2026 = (1767225600, 1798761600)  # 2026-01-01 .. 2027-01-01 UTC
 
-def fetch_json(url):
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 poidh-wrapped-2026 scan"})
-    try:
-        with urllib.request.urlopen(req, timeout=20) as r:
-            return json.load(r)
-    except Exception:
-        return None
+# Completeness gate (added 2026-12-13 after a partial fetch overwrote a
+# good snapshot: 627 -> 260 bounties). A 404 means "no such bounty";
+# every other failure (429, timeout, 5xx) is retried with backoff and,
+# if it still fails, counted. The new snapshot is refused (exit 1,
+# previous files kept) if any key count drops >5% vs the existing
+# snapshot, a chain disappears, or >2% of non-404 fetches failed.
+MAX_DROP = 0.05
+MAX_FAIL_RATE = 0.02
+
+def fetch_json(url, retries=5):
+    """Return parsed JSON, None on a genuine 404, raise after retries."""
+    last = None
+    for attempt in range(retries):
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 poidh-wrapped-2026 scan"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            last = e
+            wait = float(e.headers.get("Retry-After") or 0) or (2 ** attempt)
+        except Exception as e:  # timeout, connection reset, bad JSON...
+            last = e
+            wait = 2 ** attempt
+        time.sleep(min(wait, 30) + random.uniform(0, 1))
+    raise last
 
 def fetch_bounty(job):
     chain, i = job
-    d = fetch_json(f"https://poidh.xyz/{chain}/bounty/{i}/data")
-    return d if d and d.get("id") else None
+    try:
+        d = fetch_json(f"https://poidh.xyz/{chain}/bounty/{i}/data")
+    except Exception:
+        return ("failed", chain, None)
+    return ("ok", chain, d if d and d.get("id") else None)
+
+def completeness_gate(out):
+    """Refuse to overwrite a good snapshot with a partial one."""
+    if not os.path.exists("population.json"):
+        return
+    try:
+        old = json.load(open("population.json"))
+    except Exception:
+        return
+    og, ng = old.get("global") or {}, out["global"]
+    problems = []
+    for k in ("bounties2026", "claims2026", "totalCreated2026", "wallets"):
+        if og.get(k) and ng.get(k, 0) < og[k] * (1 - MAX_DROP):
+            problems.append(f"{k} {og[k]} -> {ng.get(k)}")
+    for chain, n in (og.get("byChain") or {}).items():
+        if n and ng["byChain"].get(chain, 0) < n * (1 - MAX_DROP):
+            problems.append(f"byChain.{chain} {n} -> {ng['byChain'].get(chain, 0)}")
+    for k, n in (old.get("population") or {}).items():
+        if n and out["population"].get(k, 0) < n * (1 - MAX_DROP):
+            problems.append(f"population.{k} {n} -> {out['population'].get(k, 0)}")
+    if problems:
+        print("COMPLETENESS GATE: refusing to overwrite snapshot; "
+              "counts dropped >5%: " + "; ".join(problems), file=sys.stderr)
+        sys.exit(1)
 
 def main():
     jobs = [(c, i) for c, (lo, hi) in CHAINS.items() for i in range(lo, hi + 1)]
-    bounties = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=32) as ex:
-        for d in ex.map(fetch_bounty, jobs):
-            if d:
+    bounties, failed = [], 0
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
+        for status, chain, d in ex.map(fetch_bounty, jobs):
+            if status == "failed":
+                failed += 1
+            elif d:
                 bounties.append(d)
-    print(f"fetched {len(bounties)} bounties", file=sys.stderr)
+    print(f"fetched {len(bounties)} bounties, {failed} fetches failed "
+          f"after retries (of {len(jobs)} ids probed)", file=sys.stderr)
+    if failed > MAX_FAIL_RATE * len(jobs):
+        print(f"COMPLETENESS GATE: {failed} failed fetches exceeds "
+              f"{MAX_FAIL_RATE:.0%} of probed ids; keeping previous snapshot",
+              file=sys.stderr)
+        sys.exit(1)
 
     wallets = defaultdict(lambda: {"claims": 0, "wins": 0, "created": 0,
                                    "earnedWei": 0, "postedWei": 0})
@@ -109,7 +164,10 @@ def main():
     need_profiles.update(e["address"] for e in boards["winRate"])
     profiles = {}
     def fetch_profile(addr):
-        d = fetch_json(f"https://poidh.xyz/account/{addr}/data")
+        try:
+            d = fetch_json(f"https://poidh.xyz/account/{addr}/data")
+        except Exception:
+            d = None  # handle/pfp is decoration; never fail the scan for it
         p = (d or {}).get("profile") or {}
         return addr, {"handle": p.get("farcasterHandle") or p.get("twitterHandle") or p.get("name"),
                       "pfpUrl": p.get("pfpUrl")}
@@ -131,6 +189,7 @@ def main():
            "population": {k: len(v) for k, v in dist.items()},  # winRate: wallets with 10+ claims
            "distributions": dist,
            "leaderboards": boards}
+    completeness_gate(out)
     with open("population.json", "w") as f:
         json.dump(out, f)
     with open("population.csv", "w", newline="") as f:

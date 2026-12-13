@@ -278,6 +278,82 @@ def decode_participants(hexstr):
     n = w_uint(ws[a_off]); m = w_uint(ws[m_off])
     return [(w_addr(ws[a_off+1+i]), w_uint(ws[m_off+1+i])) for i in range(min(n, m))]
 
+# --- Arbitrum event logs (funded/paid/earned history state loses) ---
+# State participants lose canceled/refunded funding history, which is
+# 50 of the 84 reconcile differences. Event logs are permanent.
+# Feasibility (tested 2026-12-13, no API keys): official Arbitrum RPC
+# serves eth_getLogs over 5M-block ranges (full 2026 span = 24 requests,
+# 1,394 events, ~14s). Base/mainnet free RPCs cap logs at 10-100 blocks
+# (drpc/1rpc/blast) or require archive tokens (publicnode) — Base's
+# 29.6M-block span would need 296k+ requests, infeasible without keys
+# (Etherscan V2 + Tenderly, as webski uses). So: Arbitrum funded/paid/
+# earned come from events (all-time, incl. canceled, matching the API
+# definition); Base/mainnet stay state-based and are labelled as such.
+ARB_LOG_RPC = "https://arb1.arbitrum.io/rpc"
+ARB_LOG_START = 416593974  # first 2026 block; v3 activity starts after
+EVENT_SIGS = {
+    "BountyCreated": "BountyCreated(uint256,address,string,string,uint256,uint256,bool,uint256)",
+    "BountyJoined": "BountyJoined(uint256,address,uint256,uint256,uint256)",
+    "ClaimAccepted": "ClaimAccepted(uint256,uint256,address,address,uint256,uint256,uint256,uint256)",
+    "WithdrawFromOpenBounty": "WithdrawFromOpenBounty(uint256,address,uint256,uint256,uint256)",
+}
+def scan_arbitrum_events(root, end_block):
+    """Adaptive-chunk eth_getLogs with per-chunk checkpoint cache."""
+    topics = {"0x" + keccak256(s.encode()).hex(): n for n, s in EVENT_SIGS.items()}
+    cache_dir = os.path.join(root, ".scan-cache"); os.makedirs(cache_dir, exist_ok=True)
+    cache_path = os.path.join(cache_dir, "arbitrum-logs.jsonl")
+    done, logs = {}, []
+    if os.path.exists(cache_path):
+        for line in open(cache_path):
+            try:
+                rec = json.loads(line); done[(rec["from"], rec["to"])] = rec["logs"]
+            except Exception: pass
+    span, b = 5_000_000, ARB_LOG_START
+    with open(cache_path, "a") as ckpt:
+        while b <= end_block:
+            e = min(b + span - 1, end_block)
+            if (b, e) in done:
+                logs.extend(done[(b, e)]); b = e + 1; continue
+            try:
+                d = http_post_json(ARB_LOG_RPC, {"jsonrpc": "2.0", "id": 1,
+                    "method": "eth_getLogs", "params": [{
+                        "address": CHAINS["arbitrum"]["contract"],
+                        "fromBlock": hex(b), "toBlock": hex(e)}]}, timeout=60)
+                # NOTE: no topics filter — arb1 caps topic-filtered
+                # queries at 100k blocks; address-only allows 5M.
+                # Events are filtered locally by topic0 instead.
+                if "result" not in d: raise RuntimeError(str(d.get("error"))[:160])
+                chunk = d["result"]
+            except Exception as ex:
+                if span > 100_000:
+                    span //= 2; print(f"arbitrum logs: chunk failed ({ex}), span->{span}", file=sys.stderr); continue
+                raise
+            ckpt.write(json.dumps({"from": b, "to": e, "logs": chunk}) + "\n"); ckpt.flush()
+            logs.extend(chunk); b = e + 1
+            time.sleep(0.2)
+    agg = defaultdict(lambda: {"funded": set(), "paidWei": 0, "earnedNetWei": 0})
+    counts = defaultdict(int)
+    for log in logs:
+        name = topics.get((log.get("topics") or [None])[0])
+        if not name: continue
+        counts[name] += 1
+        ws = words(log.get("data") or "0x")
+        if name == "BountyCreated":
+            bid = int(log["topics"][1], 16); issuer = w_addr(log["topics"][2][2:])
+            amt = w_uint(ws[2])  # title,description offsets then amount
+            agg[issuer]["funded"].add(bid); agg[issuer]["paidWei"] += amt
+        elif name == "BountyJoined":
+            bid = int(log["topics"][1], 16); part = w_addr(log["topics"][2][2:])
+            agg[part]["funded"].add(bid); agg[part]["paidWei"] += w_uint(ws[0])
+        elif name == "WithdrawFromOpenBounty":
+            part = w_addr(log["topics"][2][2:])
+            agg[part]["paidWei"] -= w_uint(ws[0])
+        elif name == "ClaimAccepted":
+            claimer = w_addr(log["topics"][3][2:])
+            agg[claimer]["earnedNetWei"] += w_uint(ws[2])  # bountyIssuer,bountyAmount,payout
+    print(f"arbitrum events: {dict(counts)}", file=sys.stderr)
+    return agg, dict(counts)
+
 def scan_chain(name, cfg):
     ch = Chain(name, cfg)
     block = int(ch.rpc("eth_blockNumber", []), 16)
@@ -334,7 +410,8 @@ def main():
     checks = defaultdict(lambda: {"pass": 0, "total": 0, "failures": []})
     wallets = defaultdict(lambda: {"created": 0, "fundedBounties": set(), "claims": 0,
                                    "wins": 0, "earnedNetWei": 0, "earnedGrossWei": 0,
-                                   "paidWei": 0})
+                                   "paidWei": 0, "fundedNonArb": set(),
+                                   "paidNonArbWei": 0, "earnedNetNonArbWei": 0})
     totals = {"postedBounties": 0, "postedClaims": 0, "sentinelClaims": 0,
               "bounties2026": 0, "claimsOn2026Bounties": 0, "acceptedClaims": 0,
               "potWeiAccepted": 0, "payoutWei": 0, "feeWei": 0}
@@ -358,6 +435,9 @@ def main():
                 if addr == ZERO: continue
                 wallets[addr]["fundedBounties"].add((name, bid))
                 wallets[addr]["paidWei"] += amt
+                if name != "arbitrum":
+                    wallets[addr]["fundedNonArb"].add((name, bid))
+                    wallets[addr]["paidNonArbWei"] += amt
             # participants sum vs pot (only meaningful while pot is live)
             if parts and b["claimId"] == 0 and b["amount"] > 0:
                 c = checks["participantsSumEqualsPot"]; c["total"] += 1
@@ -398,6 +478,7 @@ def main():
                     totals["potWeiAccepted"] += pot; totals["payoutWei"] += payout
                     totals["feeWei"] += fee
                     w["earnedGrossWei"] += pot; w["earnedNetWei"] += payout
+                    if name != "arbitrum": w["earnedNetNonArbWei"] += payout
     # vs population.json (API scan) discrepancies, honestly labelled
     pop = None
     try: pop = json.load(open(os.path.join(root, "population.json")))
@@ -491,16 +572,30 @@ def main():
                 "ethEarnedNet": earned if earned_known else None,
                 "ethPaid": sum(int((b.get("relationship") or {}).get("contributionAmount") or 0)
                                for b in v3b if b.get("currency") == "eth") / 1e18}
+    # Arbitrum funded/paid/earned from event logs (permanent history,
+    # incl. canceled — same definition as API fundedByProfile).
+    try:
+        arb_events, arb_event_counts = scan_arbitrum_events(root, scans["arbitrum"]["block"])
+    except Exception as e:
+        arb_events, arb_event_counts = {}, {"error": str(e)[:160]}
+        print(f"arbitrum event scan failed, state fallback: {e}", file=sys.stderr)
     match = {f: 0 for f in fields}; diffs = []; compared = 0; compared_fields = 0
     for addr, w in ranked:
         d = accts.get(addr)
         if not d: continue
         compared += 1
+        ev = arb_events.get(addr)
+        if ev is not None or arb_events:
+            funded = len(w["fundedNonArb"]) + len((ev or {}).get("funded", ()))
+            paid = (w["paidNonArbWei"] + (ev or {}).get("paidWei", 0)) / 1e18
+            earned_net = (w["earnedNetNonArbWei"] + (ev or {}).get("earnedNetWei", 0)) / 1e18
+        else:
+            funded, paid, earned_net = len(w["fundedBounties"]), w["paidWei"] / 1e18, w["earnedNetWei"] / 1e18
         chain_vals = {"bountiesCreated": w["created"],
-                      "bountiesFunded": len(w["fundedBounties"]),
+                      "bountiesFunded": funded,
                       "claimsSubmitted": w["claims"], "claimsWon": w["wins"],
-                      "ethEarnedNet": w["earnedNetWei"] / 1e18,
-                      "ethPaid": w["paidWei"] / 1e18}
+                      "ethEarnedNet": earned_net,
+                      "ethPaid": paid}
         api_vals = api_v3(d)
         example_tx = next((c.get("creationTx") for c in d.get("claims") or []
                            if c.get("creationTx")), None)
@@ -525,11 +620,18 @@ def main():
         "fieldsMatched": matched, "fieldsTotal": total_fields,
         "matchPct": round(100 * matched / total_fields, 1) if total_fields else None,
         "matchByField": {f: {"matched": match[f], "of": compared} for f in fields},
+        "arbitrumEventCounts": arb_event_counts,
         "note": "Like-for-like v3-only: contract state vs poidh.xyz account arrays filtered "
                 "to protocolVersion=v3 (API summary/totals are all-time incl. pre-v3, so they "
-                "are not compared directly). State includes canceled/moderated items the API "
-                "hides; API funded lists can include items state does not attribute as "
-                "participants. Every difference is published and classified, not hidden. "
+                "are not compared directly). Funded/paid/earned: Arbitrum from event logs "
+                "(all-time incl. canceled/refunded, matching API fundedByProfile; official "
+                "Arbitrum RPC serves 5M-block log ranges without a key), Base/mainnet from "
+                "contract state (free RPCs cap eth_getLogs at 10-100 blocks or require "
+                "archive tokens, so full log history there needs indexer API keys; state "
+                "participants lose canceled/refunded history, hence remaining funded/paid "
+                "differences). claimsSubmitted: state includes moderated/hidden claims the "
+                "API hides — kept honest, not trimmed to match. Denominator unchanged: "
+                "6 fields x 50 wallets. Every difference is published and classified. "
                 "App wrap numbers use the live API so they match poidh.xyz exactly, right "
                 "now — no waiting for tomorrow's snapshot.",
         "differences": diffs,
