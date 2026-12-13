@@ -45,18 +45,18 @@ try:
         assert payload["method"] == "eth_getLogs"
         assert p["address"] == so.CHAINS["base"]["contract"]
         frm, to = int(p["fromBlock"], 16), int(p["toBlock"], 16)
-        assert to - frm + 1 <= 100_000, (frm, to)  # initial span 100k
+        assert to - frm + 1 <= 10_000, (frm, to)  # proven Infura range limit
         return {"result": logs if frm == so.EVENT_LOG_START["base"] else []}
     so.http_post_json = fake_post
     with tempfile.TemporaryDirectory() as root:
         end = so.EVENT_LOG_START["base"] + 250_000
         agg3, label = so.scan_indexer_events(root, "base", end)
-        assert len(calls) == 3, calls  # 100k + 100k + 50,001
+        assert len(calls) == 26, calls  # 25x10k + 1
         assert agg3[A]["paidWei"] == 1000 and agg3[B]["earnedNetWei"] == 1462
         assert label.startswith("event logs via Infura free tier"), label
-        assert delays and all(d == 0.5 for d in delays), delays  # <=2 req/s
+        assert delays and all(d == 0.25 for d in delays), delays
         ckpt = os.path.join(root, ".scan-cache", "base-logs.jsonl")
-        assert len(open(ckpt).readlines()) == 3
+        assert len(open(ckpt).readlines()) == 26
         calls.clear()  # checkpoint reuse: second run fetches nothing
         agg4, _ = so.scan_indexer_events(root, "base", end)
         assert calls == [] and agg4[B]["paidWei"] == 300
@@ -69,8 +69,8 @@ try:
         return {"result": []}
     so.http_post_json = flaky_post
     with tempfile.TemporaryDirectory() as root:
-        so.scan_indexer_events(root, "base", so.EVENT_LOG_START["base"] + 99_999)
-        assert spans == [100_000, 50_000, 50_000], spans
+        so.scan_indexer_events(root, "base", so.EVENT_LOG_START["base"] + 9_999)
+        assert spans == [10_000, 5_000, 5_000], spans
     # truncation guard: full 10,000-result page splits, never checkpoints
     spans.clear()
     def full_post(url, payload, timeout=60):
@@ -80,8 +80,23 @@ try:
                 if len(spans) == 1 else []}
     so.http_post_json = full_post
     with tempfile.TemporaryDirectory() as root:
-        so.scan_indexer_events(root, "base", so.EVENT_LOG_START["base"] + 99_999)
-        assert spans == [100_000, 50_000, 50_000], spans
+        so.scan_indexer_events(root, "base", so.EVENT_LOG_START["base"] + 9_999)
+        assert spans == [10_000, 5_000, 5_000], spans
+    # progress log every 100 chunks + throttle retries same span
+    import contextlib, io
+    spans.clear(); delays.clear()
+    def prog_post(url, payload, timeout=60):
+        p = payload["params"][0]
+        spans.append(int(p["toBlock"], 16) - int(p["fromBlock"], 16) + 1)
+        if len(spans) == 1: raise RuntimeError("429 too many requests")
+        return {"result": []}
+    so.http_post_json = prog_post
+    err = io.StringIO()
+    with tempfile.TemporaryDirectory() as root, contextlib.redirect_stderr(err):
+        so.scan_indexer_events(root, "base", so.EVENT_LOG_START["base"] + 2_499_999)
+    assert spans[0] == spans[1] == 10_000 and len(spans) == 251, spans[:3]
+    assert "100 chunks" in err.getvalue() and "200 chunks" in err.getvalue(), err.getvalue()
+    assert 2 in delays, delays  # throttle backoff slept, span unchanged
     # key redaction: transport/RPC errors never leak the key
     so.http_post_json = lambda *a, **k: (_ for _ in ()).throw(
         RuntimeError("curl failed https://base-mainnet.infura.io/v3/testkey123"))
@@ -100,5 +115,6 @@ finally:
     so.http_post_json, so.time.sleep = real_post, real_sleep
     for k in ("ETHERSCAN_API_KEY", "TENDERLY_ACCESS_KEY", "INFURA_API_KEY"):
         os.environ.pop(k, None)
-print("mock Infura Base test OK: 100k chunks, checkpoint reuse, adaptive "
-      "split on error + 10k cap, <=2 req/s, key redacted, Infura priority")
+print("mock Infura Base test OK: 10k chunks (proven limit), 0.25s delay, "
+      "progress/100 chunks, throttle retry same span, checkpoint reuse, "
+      "adaptive split, key redacted, Infura priority")

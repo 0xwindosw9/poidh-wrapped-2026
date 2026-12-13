@@ -21,7 +21,7 @@ Contracts (verified on Sourcify, PoidhV3, fee 250 bps):
   arbitrum 0x5555Fa783936C260f77385b4E153B9725feF1719
   base     0x5555Fa783936C260f77385b4E153B9725feF1719
 """
-import concurrent.futures, json, os, random, subprocess, sys, time, urllib.request
+import concurrent.futures, json, os, random, re, subprocess, sys, time, urllib.request
 from collections import defaultdict
 
 MULTICALL3 = "0xcA11bde05977b3631167028862bE2a173976ca11"
@@ -385,11 +385,12 @@ def aggregate_events(logs):
 # eth_getLogs at 10-100 blocks). Keys come ONLY from env / GitHub
 # Actions secrets, never committed or printed:
 #   INFURA_API_KEY      Infura Core free tier — PRIMARY for Base
-#                       (panglima research BASE-LOGS-FREE 2026-12-13:
-#                       no block-range cap, 10,000-result + 10s query
-#                       cap, archive included, 3M credits/day at 255
-#                       credits/getLogs; 100k-block chunks = ~297
-#                       requests for the full 29.6M-block 2026 span)
+#                       (archive included, 3M credits/day at 255
+#                       credits/getLogs. PROVEN LIVE 2026-12-13 run #8:
+#                       block range IS capped — "range 99999 exceeds
+#                       limit of 10000" — so chunks start at exactly
+#                       10,000 blocks = ~2,963 requests for the full
+#                       29.6M-block 2026 span, checkpoint-cached)
 #   ETHERSCAN_API_KEY   Etherscan V2 (mainnet chainid=1 works free;
 #                       Base chainid=8453 is DENIED on the free tier —
 #                       "Free API access is not supported for this
@@ -453,10 +454,15 @@ def scan_indexer_events(root, chain, end_block):
         ekey = os.environ.get("ETHERSCAN_API_KEY")
         if ikey:
             fetch = lambda a, b: _infura_chunk(address, a, b, ikey)
-            # 100k span, split on timeout/>10k results; 0.5s between
-            # requests keeps us at <=2 req/s (Infura free: ~500
-            # credits/s, getLogs = 255 credits).
-            span, cap, delay, label = 100_000, 10_000, 0.5, "Infura free tier"
+            # Span starts AT the proven 10,000-block range limit
+            # (run #8: larger spans were rejected and halved down to
+            # 6,250, wasting ~40% extra requests). 0.25s between
+            # requests; if Infura throttles (credit rate), the loop
+            # retries the SAME span with backoff and permanently
+            # doubles the delay, converging to a sustainable rate
+            # instead of halving the span (which would multiply
+            # requests exactly when we are being rate-limited).
+            span, cap, delay, label = 10_000, 10_000, 0.25, "Infura free tier"
         elif tkey:
             fetch = lambda a, b: _tenderly_chunk(address, a, b, tkey)
             span, cap, delay, label = 500_000, 1_000, 0.25, "Tenderly gateway key"
@@ -477,11 +483,17 @@ def scan_indexer_events(root, chain, end_block):
                 rec = json.loads(line); done[(rec["from"], rec["to"])] = rec["logs"]
             except Exception: pass
     b = EVENT_LOG_START[chain]
+    start_b, chunks, rate_retries = b, 0, 0
     with open(cache_path, "a") as ckpt:
         while b <= end_block:
             e = min(b + span - 1, end_block)
             if (b, e) in done:
-                logs.extend(done[(b, e)]); b = e + 1; continue
+                logs.extend(done[(b, e)]); b = e + 1; chunks += 1
+                if chunks % 100 == 0:
+                    print(f"{chain} logs: {chunks} chunks, block {b}/"
+                          f"{end_block} ({100 * (b - start_b) / max(1, end_block - start_b + 1):.1f}%), "
+                          f"{len(logs)} logs", file=sys.stderr, flush=True)
+                continue
             try:
                 chunk = fetch(b, e)
                 # Provider getLogs caps results (Etherscan: 1,000;
@@ -494,14 +506,39 @@ def scan_indexer_events(root, chain, end_block):
                           f"truncated, span->{span}", file=sys.stderr)
                     continue
             except Exception as ex:
+                msg = str(ex).lower()
+                # Proven range limit in the error itself: jump
+                # straight to it instead of halving past it.
+                m = re.search(r"exceeds limit of (\d+)", msg)
+                if m and span > int(m.group(1)):
+                    span = int(m.group(1))
+                    print(f"{chain} logs: range limit {span}, span->{span}",
+                          file=sys.stderr)
+                    continue
+                # Throttling is not a range problem: retry the same
+                # span after backoff and slow down permanently.
+                if ("429" in msg or "rate" in msg or "too many" in msg
+                        or "credit" in msg) and rate_retries < 8:
+                    rate_retries += 1
+                    delay = min(delay * 2, 2.0)
+                    wait = min(2 ** rate_retries, 30)
+                    print(f"{chain} logs: throttled ({ex}), retry "
+                          f"{rate_retries} in {wait}s, delay->{delay}s",
+                          file=sys.stderr, flush=True)
+                    time.sleep(wait); continue
                 if span > 1_000:
                     span //= 2
                     print(f"{chain} logs: chunk failed ({ex}), span->{span}", file=sys.stderr)
                     continue
                 raise
+            rate_retries = 0
             ckpt.write(json.dumps({"from": b, "to": e, "logs": chunk}) + "\n"); ckpt.flush()
-            logs.extend(chunk); b = e + 1
-            time.sleep(delay)  # free-tier rate limits (Infura: <=2 req/s)
+            logs.extend(chunk); b = e + 1; chunks += 1
+            if chunks % 100 == 0:
+                print(f"{chain} logs: {chunks} chunks, block {b}/"
+                      f"{end_block} ({100 * (b - start_b) / max(1, end_block - start_b + 1):.1f}%), "
+                      f"{len(logs)} logs", file=sys.stderr, flush=True)
+            time.sleep(delay)  # free-tier pacing (Infura starts 0.25s)
     agg, counts = aggregate_events(logs)
     return agg, f"event logs via {label}, counts={counts}"
 
@@ -811,7 +848,8 @@ def main():
         base_note = ("Base funded/paid/earned also from event logs "
                      f"({event_sources['base']}; Etherscan V2 free tier denies "
                      "Base chain 8453, so Base logs come via Infura free tier "
-                     "eth_getLogs in 100k-block adaptive chunks). ")
+                     "eth_getLogs in 10k-block chunks, the proven "
+                     "Infura free-tier range limit). ")
     else:
         base_note = (f"Base: {event_sources['base']} — Etherscan V2 free tier "
                      "denies Base chain 8453 ('Free API access is not supported "
