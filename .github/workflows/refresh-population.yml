@@ -13,7 +13,12 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/cache@v4
+      # Restore/save split (panglima research 2026-12-13): the combined
+      # actions/cache post-step is skipped when a later step fails, which
+      # threw away the population checkpoint and made the next run cold.
+      # Saving explicitly with if: always() keeps the checkpoint warm
+      # even if the commit step fails.
+      - uses: actions/cache/restore@v4
         with:
           path: .scan-cache
           key: scan-cache-${{ github.run_id }}
@@ -39,6 +44,27 @@ jobs:
           ETHERSCAN_API_KEY: ${{ secrets.ETHERSCAN_API_KEY }}
           TENDERLY_ACCESS_KEY: ${{ secrets.TENDERLY_ACCESS_KEY }}
         run: python3 tools/scan_onchain.py
+      - name: Save scan checkpoint cache (even if commit later fails)
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: .scan-cache
+          key: scan-cache-${{ github.run_id }}
+      # Artifact backup (panglima research 2026-12-13): if the push ever
+      # fails outright, the generated snapshots survive as a downloadable
+      # artifact instead of dying with the ephemeral runner.
+      - name: Upload snapshot artifact backup
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: snapshots-${{ github.run_id }}
+          path: |
+            population.json
+            population.csv
+            onchain.json
+            reconcile.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Commit snapshots (even if a scan failed, land what verified)
         if: always()
         run: |
