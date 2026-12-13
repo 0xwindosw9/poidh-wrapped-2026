@@ -54,9 +54,9 @@ try:
         assert len(calls) == 26, calls  # 25x10k + 1
         assert agg3[A]["paidWei"] == 1000 and agg3[B]["earnedNetWei"] == 1462
         assert label.startswith("event logs via Infura free tier"), label
-        # global limiter 1.8 req/s: spacing ~0.556s between starts
-        assert delays and all(d <= 0.56 for d in delays), delays
-        assert any(d > 0.5 for d in delays), delays
+        # global limiter starts at proven 0.45 req/s: ~2.22s spacing
+        assert delays and all(d <= 2.23 for d in delays), delays
+        assert any(d > 2.1 for d in delays), delays
         ckpt = os.path.join(root, ".scan-cache", "base-logs.jsonl")
         assert len(open(ckpt).readlines()) == 26
         calls.clear()  # checkpoint reuse: second run fetches nothing
@@ -98,7 +98,8 @@ try:
         so.scan_indexer_events(root, "base", so.EVENT_LOG_START["base"] + 2_499_999)
     assert all(x == 10_000 for x in spans) and len(spans) == 251, spans[:3]
     assert "100 chunks" in err.getvalue() and "200 chunks" in err.getvalue(), err.getvalue()
-    assert any(1.9 < d <= 2 for d in delays), delays  # shared cooldown
+    # shared cooldown: throttle halves 0.45 req/s -> ~4.4s spacing
+    assert any(4.3 < d <= 4.4 for d in delays), delays[:5]
     # parallelism proof: 4 workers must be inside fetch together
     import threading
     barrier = threading.Barrier(4)
@@ -131,6 +132,6 @@ finally:
     for k in ("ETHERSCAN_API_KEY", "TENDERLY_ACCESS_KEY", "INFURA_API_KEY"):
         os.environ.pop(k, None)
 print("mock Infura Base test OK: 10k chunks (proven limit), 4 workers, "
-      "global 1.8 req/s limiter, shared throttle cooldown, "
+      "global 0.45 req/s limiter (proven start), shared throttle cooldown, "
       "progress/100 chunks, throttle retry same span, checkpoint reuse, "
       "adaptive split, key redacted, Infura priority")

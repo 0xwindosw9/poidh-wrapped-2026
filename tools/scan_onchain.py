@@ -437,15 +437,17 @@ def _infura_chunk(address, frm, to, key):
 class _RateLimiter:
     """Global request pacing shared by all workers.
 
-    Infura free tier: 500 credits/s, eth_getLogs = 255 credits, so
-    1.8 req/s total = 459 credits/s stays under the cap while 4
-    workers overlap request latency (sequential run #9 throttled at
-    0.25s spacing then crawled at the 2.0s delay cap, ~6.7% in
-    18min). acquire() sleeps under the lock so request STARTS are
-    spaced; the requests themselves then run in parallel.
+    Start at the PROVEN rate, 0.45 req/s total. The credit math
+    (500 credits/s / 255 per eth_getLogs = ~1.96 req/s) was wrong
+    in practice: starting at 1.8 req/s throttled repeatedly with
+    -32005 "Too Many Requests" (2026-12-13) and only settled once
+    throttling had halved the rate down to ~0.45 req/s. Starting
+    there skips the throttle storm; 4 workers still overlap
+    request latency. acquire() sleeps under the lock so request
+    STARTS are spaced; the requests themselves run in parallel.
     Throttling is shared: one worker hitting -32005 sets a cooldown
     every worker waits out and permanently halves the rate (floor
-    ~0.45 req/s), instead of each worker backing off alone while
+    ~0.23 req/s), instead of each worker backing off alone while
     the others keep hammering."""
     def __init__(self, rate):
         self.interval = 1.0 / rate
@@ -463,7 +465,9 @@ class _RateLimiter:
         with self.lock:
             self.cooldown_until = max(self.cooldown_until,
                                       time.monotonic() + wait)
-            self.interval = min(self.interval * 2, 2.2)
+            # Halve from the 0.45 req/s start (interval ~2.22s) to a
+            # ~0.23 req/s floor; the old 2.2s cap assumed a 1.8 start.
+            self.interval = min(self.interval * 2, 4.4)
             return 1.0 / self.interval
 
 def scan_indexer_events(root, chain, end_block):
@@ -491,14 +495,15 @@ def scan_indexer_events(root, chain, end_block):
             # Span starts AT the proven 10,000-block range limit
             # (run #8: larger spans were rejected and halved down to
             # 6,250, wasting ~40% extra requests). 4 workers overlap
-            # request latency behind ONE global limiter at 1.8 req/s
-            # total (255 credits x 1.8 = 459 < 500 credits/s cap);
-            # sequential pacing throttled then crawled (run #9).
-            # Throttle retries the SAME span after a shared cooldown
-            # and halves the global rate — never halves the span,
-            # which would multiply requests while rate-limited.
+            # request latency behind ONE global limiter starting at
+            # the proven 0.45 req/s total — 1.8 req/s throttled
+            # repeatedly (-32005) until halving reached ~0.45, so
+            # start there. Throttle retries the SAME span after a
+            # shared cooldown and halves the global rate — never
+            # halves the span, which would multiply requests while
+            # rate-limited.
             span, cap, delay, label = 10_000, 10_000, 0.25, "Infura free tier"
-            workers, rate = 4, 1.8
+            workers, rate = 4, 0.45
         elif tkey:
             fetch = lambda a, b: _tenderly_chunk(address, a, b, tkey)
             span, cap, delay, label = 500_000, 1_000, 0.25, "Tenderly gateway key"
