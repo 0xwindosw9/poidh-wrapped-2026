@@ -156,10 +156,13 @@ in-browser share PNG is shared as an attached file there.
 
 Arbitrum funded/paid/earned already come from event logs (no key
 needed). Base + mainnet log history needs indexer keys because free
-RPCs cap `eth_getLogs` at 10–100 blocks: set `ETHERSCAN_API_KEY`
-(Etherscan V2, mainnet) and `TENDERLY_ACCESS_KEY` + `TENDERLY_ACCOUNT` +
-`TENDERLY_PROJECT` (Tenderly gateway, Base) as GitHub Actions secrets
-and `tools/scan_onchain.py` picks them up automatically (adaptive
-chunks, per-chunk checkpoint cache, same completeness gate). Without
-keys those chains stay contract-state based and are labelled as such in
+public RPCs cap `eth_getLogs` at 10–100 blocks: set `ETHERSCAN_API_KEY`
+(Etherscan V2, mainnet — its free tier denies Base) and
+`INFURA_API_KEY` (Infura Core free tier, Base: no block-range cap,
+10,000-result cap, archive included; scanned in 100k-block adaptive
+chunks at ≤2 req/s) as GitHub Actions secrets and
+`tools/scan_onchain.py` picks them up automatically (per-chunk
+checkpoint cache, same completeness gate; `TENDERLY_ACCESS_KEY` is
+still honoured as a Base fallback if ever set). Without a usable key
+a chain stays contract-state based and is labelled as such in
 `reconcile.json` — the denominator never silently changes.
