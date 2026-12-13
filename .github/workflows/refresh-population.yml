@@ -43,6 +43,11 @@ jobs:
         env:
           ETHERSCAN_API_KEY: ${{ secrets.ETHERSCAN_API_KEY }}
           TENDERLY_ACCESS_KEY: ${{ secrets.TENDERLY_ACCESS_KEY }}
+          # Infura Core free tier: primary Base event-log source
+          # (Etherscan V2 free denies Base 8453, Tenderly free closed).
+          # If the secret is unset this is empty and Base honestly
+          # falls back to contract state, labelled in reconcile.json.
+          INFURA_API_KEY: ${{ secrets.INFURA_API_KEY }}
         run: python3 tools/scan_onchain.py
       - name: Save scan checkpoint cache (even if commit later fails)
         if: always()
