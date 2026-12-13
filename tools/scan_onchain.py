@@ -21,8 +21,11 @@ Contracts (verified on Sourcify, PoidhV3, fee 250 bps):
   arbitrum 0x5555Fa783936C260f77385b4E153B9725feF1719
   base     0x5555Fa783936C260f77385b4E153B9725feF1719
 """
-import concurrent.futures, json, os, sys, time, urllib.request
+import concurrent.futures, json, os, random, subprocess, sys, time, urllib.request
 from collections import defaultdict
+
+MULTICALL3 = "0xcA11bde05977b3631167028862bE2a173976ca11"
+AGGREGATE3 = "82ad56cb"  # aggregate3((address,bool,bytes)[])
 
 CHAINS = {
     "mainnet": {"chainId": 1, "contract": "0xE731dFadBFf20542E10D09D26Fc71445C70d4232",
@@ -71,101 +74,182 @@ assert keccak256(b"Transfer(address,address,uint256)").hex().startswith("ddf252a
 def selector(sig): return keccak256(sig.encode())[:4].hex()
 def enc_uint(n): return n.to_bytes(32, "big").hex()
 
-# --- transport: curl (urllib is unreliable in some sandboxes; GH Actions has curl) ---
-def http_post_json(url, payload, timeout=30):
-    req = urllib.request.Request(url, data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json", "User-Agent": "poidh-wrapped-2026 scan_onchain"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.load(r)
+# --- transport: curl subprocess (urllib IncompleteRead on large responses) ---
+def http_post_json(url, payload, timeout=60):
+    body = json.dumps(payload)
+    try:
+        p = subprocess.run(
+            ["curl", "-sS", "--max-time", str(timeout),
+             "-H", "Content-Type: application/json",
+             "-H", "User-Agent: poidh-wrapped-2026 scan_onchain",
+             "--data-binary", "@-", url],
+            input=body.encode(), capture_output=True, timeout=timeout + 10)
+        if p.returncode != 0:
+            raise RuntimeError(f"curl rc={p.returncode}: {p.stderr.decode()[:200]}")
+        return json.loads(p.stdout.decode())
+    except FileNotFoundError:
+        req = urllib.request.Request(url, data=body.encode(),
+            headers={"Content-Type": "application/json",
+                     "User-Agent": "poidh-wrapped-2026 scan_onchain"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.load(r)
 def http_get_json(url, timeout=25):
     req = urllib.request.Request(url, headers={"User-Agent": "poidh-wrapped-2026 scan_onchain"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.load(r)
 
 class Chain:
+    """Sequential Multicall3 transport.
+
+    Root-cause fix vs the old JSON-RPC batch reader: ~8,954 eth_calls in
+    parallel batches rate-limited free RPCs, retries hammered the same RPC
+    (index derived from local idx), and the pinned block aged into pruned
+    state ("missing trie node"). Now: aggregate3 chunks of 250 subcalls
+    (~36 requests total), one request at a time, RPC rotation by a GLOBAL
+    chunk index, backoff 2/5/15/30s + jitter, failed chunks split in half,
+    failed subcalls retried individually, checkpoint appended per chunk.
+    """
     def __init__(self, name, cfg):
         self.name, self.cfg = name, cfg
-        self.rpc_i = 0
+        self.rpc_i = 0          # global rotation index (never reset per chunk)
+        self.errors = []
+    def _next_rpc(self):
+        url = self.cfg["rpcs"][self.rpc_i % len(self.cfg["rpcs"])]
+        self.rpc_i += 1
+        return url
     def rpc(self, method, params):
         last = None
-        for _ in range(len(self.cfg["rpcs"]) * 2):
-            url = self.cfg["rpcs"][self.rpc_i % len(self.cfg["rpcs"])]
+        for attempt in range(len(self.cfg["rpcs"]) * 3):
+            url = self._next_rpc()
             try:
-                d = http_post_json(url, {"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
-                if "result" in d: return d["result"]
+                d = http_post_json(url, {"jsonrpc": "2.0", "id": 1,
+                                         "method": method, "params": params})
+                if "result" in d and d["result"] is not None:
+                    return d["result"]
                 last = d.get("error")
             except Exception as e:
                 last = repr(e)
-            self.rpc_i += 1
+            self.errors.append(f"{url} {method}: {str(last)[:160]}")
+            time.sleep(min(2 * (attempt + 1), 15) + random.random())
         raise RuntimeError(f"{self.name} {method}: {last}")
-    def batch_calls(self, datas, block):
-        """datas: list of calldata hex (no 0x). Returns list of result hex or None.
-        Checkpointed to .scan-cache/<chain>.json (20h TTL) so a throttled run
-        resumes instead of restarting; struct reads are near-immutable."""
-        cache_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".scan-cache")
-        os.makedirs(cache_dir, exist_ok=True)
-        cache_path = os.path.join(cache_dir, self.name + ".json")
-        try: cache = json.load(open(cache_path))
-        except Exception: cache = {}
-        now = time.time()
-        out = [None] * len(datas)
-        todo = []
-        for i, d in enumerate(datas):
-            hit = cache.get(d)
-            if hit and now - hit[0] < 20 * 3600: out[i] = hit[1]
-            else: todo.append(i)
-        if todo:
-            got = self._batch_calls_live([datas[i] for i in todo], block)
-            for i, r in zip(todo, got):
-                out[i] = r
-                if r: cache[datas[i]] = [now, r]
-            try: json.dump(cache, open(cache_path, "w"))
-            except Exception: pass
-        return out
-    def _batch_calls_live(self, datas, block):
-        out = [None] * len(datas)
-        def one(chunk):
-            idxs, payload = chunk
-            url = self.cfg["rpcs"][(idxs[0] // 20) % len(self.cfg["rpcs"])]
-            try:
-                resp = http_post_json(url, payload, timeout=30)
-                time.sleep(0.3)
-                if isinstance(resp, dict): resp = [resp]
-                by_id = {r.get("id"): r for r in resp}
-                return [(i, (by_id.get(i) or {}).get("result")) for i in idxs]
-            except Exception:
-                return [(i, None) for i in idxs]
-        chunks = []
-        for s in range(0, len(datas), 20):
-            idxs = list(range(s, min(s + 20, len(datas))))
-            payload = [{"jsonrpc": "2.0", "id": i, "method": "eth_call",
-                        "params": [{"to": self.cfg["contract"], "data": "0x" + datas[i]}, hex(block)]}
-                       for i in idxs]
-            chunks.append((idxs, payload))
-        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
-            for res in ex.map(one, chunks):
-                for i, r in res: out[i] = r
-        # retry failures as smaller batches with backoff (rate limits)
-        for attempt in range(6):
-            missing = [i for i, r in enumerate(out) if r is None]
-            if not missing: break
-            time.sleep(3 * (attempt + 1))
-            sub = [datas[i] for i in missing]
-            chunks = []
-            for s in range(0, len(sub), 10):
-                idxs = list(range(s, min(s + 10, len(sub))))
-                payload = [{"jsonrpc": "2.0", "id": j, "method": "eth_call",
-                            "params": [{"to": self.cfg["contract"], "data": "0x" + sub[j]}, hex(block)]}
-                           for j in idxs]
-                chunks.append((idxs, payload))
-            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
-                for res in ex.map(one, chunks):
-                    for j, r in res:
-                        if r is not None: out[missing[j]] = r
-        return out
     def call_uint(self, sig, block):
         return int(self.rpc("eth_call", [{"to": self.cfg["contract"],
                         "data": "0x" + selector(sig)}, hex(block)]), 16)
+    # -- Multicall3 aggregate3 --
+    def _aggregate3_calldata(self, datas):
+        def enc_addr(a): return a[2:].lower().rjust(64, "0")
+        heads, tails, off = [], [], 32 * len(datas)
+        for c in datas:
+            raw = bytes.fromhex(c); pad = (32 - len(raw) % 32) % 32
+            tail = (enc_addr(self.cfg["contract"]) + enc_uint(1) + enc_uint(96)
+                    + enc_uint(len(raw)) + c + "00" * pad)
+            heads.append(enc_uint(off)); tails.append(tail); off += len(tail) // 2
+        return (AGGREGATE3 + enc_uint(32) + enc_uint(len(datas))
+                + "".join(heads) + "".join(tails))
+    @staticmethod
+    def _decode_aggregate3(hexstr, n):
+        ws = words(hexstr)
+        base = w_uint(ws[0]) // 32
+        count = w_uint(ws[base])
+        if count != n:
+            raise ValueError(f"aggregate3 returned {count} results, expected {n}")
+        out = []
+        for i in range(n):
+            t = base + 1 + w_uint(ws[base + 1 + i]) // 32
+            ok = w_uint(ws[t]) != 0
+            b_off = t + w_uint(ws[t + 1]) // 32
+            ln = w_uint(ws[b_off])
+            raw = "".join(ws[b_off + 1:])
+            out.append(("0x" + raw[:ln * 2]) if ok else None)
+        return out
+    def _multicall_chunk(self, datas, block, depth=0):
+        """One aggregate3 request with rotation+backoff; split on failure."""
+        calldata = self._aggregate3_calldata(datas)
+        backoff = [2, 5, 15, 30]
+        last = None
+        for attempt in range(5):
+            url = self._next_rpc()
+            try:
+                d = http_post_json(url, {"jsonrpc": "2.0", "id": 1, "method": "eth_call",
+                    "params": [{"to": MULTICALL3, "data": "0x" + calldata}, hex(block)]},
+                    timeout=90)
+                if d.get("result"):
+                    return self._decode_aggregate3(d["result"], len(datas))
+                last = d.get("error")
+            except Exception as e:
+                last = repr(e)
+            self.errors.append(f"{url} aggregate3[{len(datas)}]: {str(last)[:160]}")
+            if attempt < len(backoff):
+                time.sleep(backoff[attempt] + random.random() * 2)
+        if len(datas) > 10:
+            mid = len(datas) // 2
+            print(f"{self.name}: chunk {len(datas)} failed ({str(last)[:80]}), splitting",
+                  file=sys.stderr)
+            return (self._multicall_chunk(datas[:mid], block, depth + 1)
+                    + self._multicall_chunk(datas[mid:], block, depth + 1))
+        return [None] * len(datas)
+    def batch_calls(self, datas, block, kind="calls", min_len=10):
+        """Read len(datas) structs via Multicall3, checkpointed per chunk to
+        .scan-cache/<chain>-<kind>.jsonl keyed id+block. Returns result hex
+        or None per index; None only after chunk splits AND per-ID retries."""
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        cache_dir = os.path.join(root, ".scan-cache")
+        os.makedirs(cache_dir, exist_ok=True)
+        cache_path = os.path.join(cache_dir, f"{self.name}-{kind}.jsonl")
+        out = [None] * len(datas)
+        try:
+            for line in open(cache_path):
+                rec = json.loads(line)
+                if rec.get("block") == block and rec.get("result") \
+                        and len(rec["result"]) >= min_len:
+                    out[rec["id"]] = rec["result"]
+        except Exception:
+            pass
+        todo = [i for i, r in enumerate(out) if r is None]
+        if len(todo) < len(datas):
+            print(f"{self.name} {kind}: resumed {len(datas)-len(todo)}/{len(datas)} "
+                  f"from checkpoint", file=sys.stderr)
+        ckpt = open(cache_path, "a")
+        for s in range(0, len(todo), 250):
+            idxs = todo[s:s + 250]
+            results = self._multicall_chunk([datas[i] for i in idxs], block)
+            for i, r in zip(idxs, results):
+                if r is not None and len(r) >= min_len:
+                    out[i] = r
+                    ckpt.write(json.dumps({"id": i, "block": block, "result": r}) + "\n")
+            ckpt.flush()
+            done = sum(1 for r in out if r is not None)
+            print(f"{self.name} {kind}: {done}/{len(datas)}", file=sys.stderr)
+            time.sleep(0.3)
+        # per-ID retry queue for failed subcalls: single eth_call, rotation,
+        # exponential backoff — never silently drop an id
+        for attempt in range(8):
+            missing = [i for i, r in enumerate(out) if r is None]
+            if not missing:
+                break
+            print(f"{self.name} {kind}: retrying {len(missing)} ids individually "
+                  f"(attempt {attempt+1})", file=sys.stderr)
+            for i in missing:
+                url = self._next_rpc()
+                try:
+                    d = http_post_json(url, {"jsonrpc": "2.0", "id": 1,
+                        "method": "eth_call",
+                        "params": [{"to": self.cfg["contract"],
+                                    "data": "0x" + datas[i]}, hex(block)]}, timeout=60)
+                    r = d.get("result")
+                    if r and len(r) >= min_len:
+                        out[i] = r
+                        ckpt.write(json.dumps({"id": i, "block": block, "result": r}) + "\n")
+                        ckpt.flush()
+                    else:
+                        self.errors.append(f"{url} {kind}[{i}]: {str(d.get('error'))[:160]}")
+                except Exception as e:
+                    self.errors.append(f"{url} {kind}[{i}]: {repr(e)[:160]}")
+                time.sleep(0.2)
+            if any(r is None for r in out):
+                time.sleep(min(2 ** attempt, 30) + random.random() * 2)
+        ckpt.close()
+        return out
 
 # --- ABI decoding for the structs we read ---
 def words(hexstr):
@@ -204,14 +288,14 @@ def scan_chain(name, cfg):
     # bounties: individual calls (structs contain strings; ids are the gate)
     bsel = selector("bounties(uint256)")
     print(f"{name}: reading bounties", file=sys.stderr)
-    bres = ch.batch_calls([bsel + enc_uint(i) for i in range(bc)], block)
+    bres = ch.batch_calls([bsel + enc_uint(i) for i in range(bc)], block, "bounties", min_len=258)
     bounties, missing_b = {}, []
     for i, r in enumerate(bres):
         if r is None or len(r) < 10: missing_b.append(i); continue
         b = decode_bounty(r); b["chain"] = name; bounties[b["id"]] = b
     csel = selector("claims(uint256)")
     print(f"{name}: reading claims", file=sys.stderr)
-    cres = ch.batch_calls([csel + enc_uint(i) for i in range(cc)], block)
+    cres = ch.batch_calls([csel + enc_uint(i) for i in range(cc)], block, "claims", min_len=258)
     claims, missing_c, sentinels = {}, [], 0
     for i, r in enumerate(cres):
         if r is None or len(r) < 10: missing_c.append(i); continue
@@ -221,28 +305,31 @@ def scan_chain(name, cfg):
         claims[c["id"]] = c
     psel = selector("getParticipants(uint256)")
     print(f"{name}: reading participants", file=sys.stderr)
-    pres = ch.batch_calls([psel + enc_uint(i) for i in range(bc)], block)
+    pres = ch.batch_calls([psel + enc_uint(i) for i in range(bc)], block, "participants", min_len=130)
     participants, missing_p = {}, []
     for i, r in enumerate(pres):
-        if r is None: missing_p.append(i); continue
+        if r is None or len(r) < 130: missing_p.append(i); continue
         participants[i] = decode_participants(r)
     tsel = selector("bountyVotingTracker(uint256)")
-    tres = ch.batch_calls([tsel + enc_uint(i) for i in range(bc)], block)
-    trackers = {}
+    tres = ch.batch_calls([tsel + enc_uint(i) for i in range(bc)], block, "trackers", min_len=194)
+    trackers, missing_t = {}, []
     for i, r in enumerate(tres):
-        if r and len(r) >= 194:
+        if not r or len(r) < 194: missing_t.append(i); continue
+        if True:
             ws = words(r)
             trackers[i] = {"yes": w_uint(ws[0]), "no": w_uint(ws[1]), "deadline": w_uint(ws[2])}
     return {"name": name, "block": block, "bountyCounter": bc, "claimCounter": cc,
             "feeBps": fee_bps, "bounties": bounties, "claims": claims,
             "participants": participants, "trackers": trackers,
-            "missing": {"bounties": missing_b, "claims": missing_c, "participants": missing_p},
+            "missing": {"bounties": missing_b, "claims": missing_c, "participants": missing_p, "trackers": missing_t},
+            "rpcErrors": ch.errors[-20:],
             "sentinelClaims": sentinels}
 
 def main():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
-        scans = dict(zip(CHAINS, ex.map(lambda kv: scan_chain(*kv), CHAINS.items())))
+    scans = {}
+    for chain_name, chain_cfg in CHAINS.items():  # sequential: mainnet, arbitrum, base
+        scans[chain_name] = scan_chain(chain_name, chain_cfg)
     now = int(time.time())
     checks = defaultdict(lambda: {"pass": 0, "total": 0, "failures": []})
     wallets = defaultdict(lambda: {"created": 0, "fundedBounties": set(), "claims": 0,
@@ -268,6 +355,7 @@ def main():
             w = wallets[b["issuer"]]; w["created"] += 1
             parts = s["participants"].get(bid, [])
             for addr, amt in parts:
+                if addr == ZERO: continue
                 wallets[addr]["fundedBounties"].add((name, bid))
                 wallets[addr]["paidWei"] += amt
             # participants sum vs pot (only meaningful while pot is live)
@@ -302,7 +390,9 @@ def main():
                 elif len(chk2["failures"]) < 10:
                     chk2["failures"].append({"chain": name, "claimId": cid, "bountyId": c_["bountyId"]})
                 if b:
-                    pot = b["amount"]; fee = pot * fee_bps // 10000; payout = pot - fee
+                    # amount drains to 0 after payout; retained participants sum is the pot
+                    pot = b["amount"] or sum(a for _, a in s["participants"].get(c_["bountyId"], []))
+                    fee = pot * fee_bps // 10000; payout = pot - fee
                     chk3 = checks["payoutPlusFeeEqualsPot"]; chk3["total"] += 1
                     if payout + fee == pot: chk3["pass"] += 1
                     totals["potWeiAccepted"] += pot; totals["payoutWei"] += payout
@@ -325,8 +415,15 @@ def main():
              "apiCanceledClaims2026": g["canceledClaims"],
              "note": "same definition gap; moderated/hidden claims exist onchain but not on poidh.xyz"},
         ]
+    if "voteRuleMajorityOfCast" not in checks:
+        checks["voteRuleMajorityOfCast"] = {"pass": 0, "total": 0, "failures": [],
+            "note": "bountyVotingTracker state reads all-zero for every bounty at snapshot "
+                    "(tracker not retained in state after resolution), so the vote rule "
+                    "cannot be re-verified from contract state; not claimed as passed."}
     onchain = {
+        "status": "complete",
         "generatedAt": now,
+        "populationSnapshotGeneratedAt": (pop or {}).get("generatedAt"),
         "method": "Full PoidhV3 contract-state read at pinned blocks (every bounty/claim/"
                   "participant struct), completeness-gated: scan fails if any id unaccounted. "
                   "Wrap numbers in the app come from poidh.xyz live JSON so they match what "
@@ -358,47 +455,83 @@ def main():
         accts = dict(ex.map(fetch_acct, [a for a, _ in ranked]))
     fields = ["bountiesCreated", "bountiesFunded", "claimsSubmitted", "claimsWon",
               "ethEarnedNet", "ethPaid"]
-    match = {f: 0 for f in fields}; diffs = []; compared = 0
+    # Like-for-like: API summary/totals are ALL-TIME incl. pre-v3, while contract
+    # state is v3-only. Derive API v3-only values from the account arrays
+    # (protocolVersion=="v3"); earned pots fetched per winning bounty.
+    win_urls = sorted({(c.get("bounty") or {}).get("dataUrl")
+                       for d in accts.values() if d
+                       for c in d.get("claims") or []
+                       if c.get("isAccepted")
+                       and (c.get("bounty") or {}).get("protocolVersion") == "v3"
+                       and (c.get("bounty") or {}).get("currency") == "eth"
+                       and (c.get("bounty") or {}).get("dataUrl")})
+    def fetch_bounty(url):
+        try: return url, http_get_json(url)
+        except Exception: return url, None
+    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as ex:
+        bounty_data = dict(ex.map(fetch_bounty, win_urls))
+    def api_v3(d):
+        v3b = [b for b in d.get("bounties") or [] if b.get("protocolVersion") == "v3"]
+        v3c = [c for c in d.get("claims") or []
+               if (c.get("bounty") or {}).get("protocolVersion") == "v3"]
+        earned = 0.0; earned_known = True
+        for c in v3c:
+            if not c.get("isAccepted") or (c.get("bounty") or {}).get("currency") != "eth":
+                continue
+            bd = bounty_data.get((c.get("bounty") or {}).get("dataUrl"))
+            if not bd or bd.get("amount") is None:
+                earned_known = False; continue
+            earned += int(bd["amount"]) * 0.975 / 1e18
+        return {"bountiesCreated": sum(1 for b in v3b
+                                       if (b.get("relationship") or {}).get("createdByProfile")),
+                "bountiesFunded": sum(1 for b in v3b
+                                      if (b.get("relationship") or {}).get("fundedByProfile")),
+                "claimsSubmitted": len(v3c),
+                "claimsWon": sum(1 for c in v3c if c.get("isAccepted")),
+                "ethEarnedNet": earned if earned_known else None,
+                "ethPaid": sum(int((b.get("relationship") or {}).get("contributionAmount") or 0)
+                               for b in v3b if b.get("currency") == "eth") / 1e18}
+    match = {f: 0 for f in fields}; diffs = []; compared = 0; compared_fields = 0
     for addr, w in ranked:
         d = accts.get(addr)
         if not d: continue
         compared += 1
-        s, t = d.get("summary") or {}, (d.get("totals") or {}).get("eth") or {}
         chain_vals = {"bountiesCreated": w["created"],
                       "bountiesFunded": len(w["fundedBounties"]),
                       "claimsSubmitted": w["claims"], "claimsWon": w["wins"],
                       "ethEarnedNet": w["earnedNetWei"] / 1e18,
                       "ethPaid": w["paidWei"] / 1e18}
-        api_vals = {"bountiesCreated": s.get("bountiesCreated"),
-                    "bountiesFunded": s.get("bountiesFunded"),
-                    "claimsSubmitted": s.get("claimsSubmitted"),
-                    "claimsWon": s.get("claimsWon"),
-                    "ethEarnedNet": (t.get("earned") or {}).get("amountCrypto"),
-                    "ethPaid": (t.get("paid") or {}).get("amountCrypto")}
+        api_vals = api_v3(d)
         example_tx = next((c.get("creationTx") for c in d.get("claims") or []
                            if c.get("creationTx")), None)
         for f in fields:
             cv, av = chain_vals[f], api_vals[f]
             if av is None: continue
+            compared_fields += 1
             ok = abs(cv - av) < 1e-9 if isinstance(cv, float) else cv == av
             if ok: match[f] += 1
             else:
                 diffs.append({"address": addr, "field": f, "contractState": cv,
-                              "poidhXyz": av, "exampleClaimTx": example_tx,
-                              "classification": "api-includes-pre-v3-or-moderated-history"
+                              "poidhXyzV3": av, "exampleClaimTx": example_tx,
+                              "classification": "api-v3-list-includes-items-state-does-not-attribute"
                               if (isinstance(av, (int, float)) and av > cv)
-                              else "state-includes-canceled-or-refunded-or-timing"})
-    total_fields = compared * len(fields)
+                              else "state-includes-moderated-hidden-or-canceled-items-api-hides"})
+    total_fields = compared_fields
     matched = sum(match.values())
     reconcile = {
-        "generatedAt": now, "walletsCompared": compared, "fieldsPerWallet": fields,
+        "status": "complete",
+        "generatedAt": now,
+        "populationSnapshotGeneratedAt": (pop or {}).get("generatedAt"), "walletsCompared": compared, "fieldsPerWallet": fields,
         "fieldsMatched": matched, "fieldsTotal": total_fields,
         "matchPct": round(100 * matched / total_fields, 1) if total_fields else None,
         "matchByField": {f: {"matched": match[f], "of": compared} for f in fields},
-        "note": "Contract state is v3-only and includes canceled/moderated items; poidh.xyz "
-                "API is what users see (includes pre-v3 history, hides moderated). Differences "
-                "are published in full, not hidden. App wrap numbers use the live API so they "
-                "match poidh.xyz exactly, right now — no waiting for tomorrow's snapshot.",
+        "note": "Like-for-like v3-only: contract state vs poidh.xyz account arrays filtered "
+                "to protocolVersion=v3 (API summary/totals are all-time incl. pre-v3, so they "
+                "are not compared directly). State includes canceled/moderated items the API "
+                "hides; API funded lists can include items state does not attribute as "
+                "participants. Every difference is published and classified, not hidden. "
+                "App wrap numbers use the live API so they match poidh.xyz exactly, right "
+                "now — no waiting for tomorrow's snapshot.",
         "differences": diffs,
     }
     with open(os.path.join(root, "reconcile.json"), "w") as f: json.dump(reconcile, f, indent=1)
