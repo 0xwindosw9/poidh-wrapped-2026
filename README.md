@@ -50,18 +50,18 @@ stat down to the on-chain transaction.
   "Share PNG card…" button uses the Web Share API to attach the PNG
   file itself where the browser supports file sharing; otherwise it
   downloads the PNG and opens the X composer (X intents can't attach
-  images). Post/cast buttons open X/Farcaster composers; the OG image
-  is a real static PNG naming bounty #1592 (per-wallet OG would need
-  a server — this is a static site, so link previews show the same
-  card for everyone; the downloadable/shareable PNG is per-wallet).
+  images). Post/cast/copy buttons share the Vercel production
+  `/share?w=0x…` link, whose preview is the per-wallet dynamic OG card;
+  the main link preview is the static `og.png` naming bounty #1592,
+  hosted on Vercel.
 - **Honest limits**: population claims are counted on 2026-created bounties
   while your wrap counts claims created in 2026, so edge cases can differ
   by a hair. A failed pot fetch understates earned ETH rather than guessing.
 
 ## Run it
 
-Static site, no build step: serve this folder (`python3 -m http.server`) or
-deploy to GitHub Pages. Refresh the snapshot with
+No build step: production is Vercel (see below); locally serve this
+folder (`python3 -m http.server`). Refresh the snapshot with
 `python3 tools/scan_population.py`.
 
 MIT licensed.
@@ -124,8 +124,8 @@ is involved — that difference is the point of the reconcile file, not a
 bug we hide. Farcaster, honestly: cast sharing works, and the embed
 meta + manifest (`.well-known/farcaster.json`) are served — but the
 signed `accountAssociation` is **unsigned** because the owner has no
-Farcaster account to sign it (and GitHub Pages project sites can't
-serve `/.well-known` at a domain root). So this is **not** a verified
+Farcaster account to sign it. The manifest points at the Vercel
+production domain. So this is **not** a verified
 Farcaster mini-app and we don't claim otherwise.
 
 
