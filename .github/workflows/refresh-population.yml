@@ -14,9 +14,17 @@ jobs:
           path: .scan-cache
           key: scan-cache-${{ github.run_id }}
           restore-keys: scan-cache-
+      # Population must never block the onchain/reconcile scan: its own
+      # completeness gate already protects population.json (a failed or
+      # partial fetch exits 1 and keeps the previous snapshot), so a
+      # population failure is recorded here and surfaced at the end,
+      # after whatever verified has been committed.
       - name: Population scan (poidh.xyz JSON)
+        id: population
+        continue-on-error: true
         run: python3 tools/scan_population.py
       - name: Onchain scan + reconcile (PoidhV3 contract state)
+        if: always()
         env:
           ETHERSCAN_API_KEY: ${{ secrets.ETHERSCAN_API_KEY }}
           TENDERLY_ACCESS_KEY: ${{ secrets.TENDERLY_ACCESS_KEY }}
@@ -26,4 +34,14 @@ jobs:
         run: |
           git config user.name "wrapped-bot"; git config user.email "bot@users.noreply.github.com"
           git add population.json population.csv onchain.json reconcile.json
-          git diff --cached --quiet || git commit -m "refresh population + onchain snapshots" && git push
+          if git diff --cached --quiet; then
+            echo "no snapshot changes to commit"
+          else
+            git commit -m "refresh population + onchain snapshots"
+            git push
+          fi
+      - name: Surface population failure (data above already landed)
+        if: always() && steps.population.outcome == 'failure'
+        run: |
+          echo "::error::Population scan failed (completeness gate kept the previous population.json). Onchain/reconcile still ran and any verified snapshots were committed above."
+          exit 1
