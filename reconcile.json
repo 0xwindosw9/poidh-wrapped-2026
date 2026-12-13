@@ -1,0 +1,7 @@
+{
+ "generatedAt": 1797146923,
+ "status": "pending",
+ "note": "Reconcile runs in tools/scan_onchain.py (top-50 wallets, contract state vs poidh.xyz, every difference classified). Pending first full run in GitHub Actions; not faked here.",
+ "walletsCompared": 0,
+ "differences": []
+}

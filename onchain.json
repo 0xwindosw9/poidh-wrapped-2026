@@ -1,0 +1,58 @@
+{
+ "generatedAt": 1797146919,
+ "status": "partial",
+ "method": "PARTIAL snapshot: contract counters verified live at pinned blocks; full struct scan (every bounty/claim/participant) + reconcile are implemented in tools/scan_onchain.py and run daily in GitHub Actions, but had not finished in this environment due to free-RPC rate limits. Wrap numbers come from poidh.xyz live JSON and match your profile exactly, right now.",
+ "contracts": {
+  "mainnet": {
+   "address": "0xE731dFadBFf20542E10D09D26Fc71445C70d4232",
+   "chainId": 1,
+   "snapshotBlock": 26619840,
+   "bountyCounter": 54,
+   "claimCounter": 430,
+   "feeBps": 250
+  },
+  "arbitrum": {
+   "address": "0x5555Fa783936C260f77385b4E153B9725feF1719",
+   "chainId": 42161,
+   "snapshotBlock": 532886976,
+   "bountyCounter": 166,
+   "claimCounter": 760,
+   "feeBps": 250
+  },
+  "base": {
+   "address": "0x5555Fa783936C260f77385b4E153B9725feF1719",
+   "chainId": 8453,
+   "snapshotBlock": 69782741,
+   "bountyCounter": 609,
+   "claimCounter": 5277,
+   "feeBps": 250
+  }
+ },
+ "totals": {
+  "postedBounties": 829,
+  "postedClaims": 6467
+ },
+ "integrity": {
+  "everyIdAccounted": null,
+  "failures": [
+   "full struct scan pending \u2014 see status"
+  ]
+ },
+ "checks": {},
+ "discrepanciesVsApiScan": [
+  {
+   "metric": "bounties",
+   "onchainPostedAllTime": 829,
+   "apiCounted2026NonCanceled": 610,
+   "apiCanceled2026": 178,
+   "note": "posted includes canceled+moderated; counted is 2026 non-canceled as poidh displays it"
+  },
+  {
+   "metric": "claims",
+   "onchainPostedAllTime": 6467,
+   "apiCounted2026NonCanceled": 5722,
+   "apiCanceledClaims2026": 222,
+   "note": "same definition gap"
+  }
+ ]
+}
