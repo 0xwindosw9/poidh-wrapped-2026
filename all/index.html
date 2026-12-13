@@ -1,0 +1,52 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2026 for everyone — poidh Wrapped 2026</title>
+<meta name="description" content="The whole poidh year in numbers. Built for poidh bounty #1592.">
+<meta property="og:title" content="2026 for everyone — poidh Wrapped 2026">
+<meta property="og:description" content="The whole poidh year in numbers. Built for poidh bounty #1592.">
+<meta property="og:image" content="https://0xwindosw9.github.io/poidh-wrapped-2026/og.png">
+<meta name="twitter:card" content="summary_large_image">
+<style>:root{--bg:#0d0b08;--card:#171310;--ink:#f5ead9;--dim:#b8a88f;--amber:#ffb224;--teal:#2ee6c8;--line:#33291d}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:ui-rounded,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:880px;margin:0 auto;padding:20px 16px 60px}h1{font-size:clamp(32px,7vw,54px);margin:8px 0;line-height:1.05}h1 .rank{color:var(--amber)}
+.kicker{letter-spacing:.35em;font-size:12px;color:var(--amber);text-transform:uppercase;text-align:center}
+header{text-align:center;padding:30px 0 6px}.sub{color:var(--dim);font-size:17px;max-width:600px;margin:10px auto;line-height:1.5}
+nav{text-align:center;margin:10px 0;font-size:15px}a{color:var(--teal)}
+.slide{background:linear-gradient(160deg,#1e1710,#120e0a);border:1px solid var(--line);border-radius:22px;padding:30px 26px;margin:18px 0}
+.eyebrow{letter-spacing:.3em;font-size:11px;color:var(--amber);text-transform:uppercase}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:16px}
+.stat{background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:16px;padding:16px}.stat b{font-size:30px;display:block}.stat span{color:var(--dim);font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:9px 6px;border-bottom:1px solid var(--line);text-align:left}
+tr.me td{background:rgba(255,178,36,.12);font-weight:700}
+.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}.tabs button{background:var(--card);color:var(--dim);border:1px solid var(--line);padding:9px 16px;font-size:14px;border-radius:14px;cursor:pointer;font-weight:800}
+.tabs button.on{background:var(--amber);color:#1a1206}
+.lb-pfp{width:28px;height:28px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:8px;background:#2a2118}
+form{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0}input{flex:1;min-width:200px;background:var(--card);border:2px solid var(--line);border-radius:14px;color:var(--ink);padding:14px 16px;font-size:16px}
+button.go{background:var(--amber);color:#1a1206;border:0;border-radius:14px;padding:14px 22px;font-size:16px;font-weight:800;cursor:pointer}
+.heat{display:grid;grid-template-columns:repeat(12,1fr);gap:5px;margin-top:14px}.heat div{aspect-ratio:1;border-radius:6px;background:#2a2118;display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--dim)}
+.method{font-size:15px;line-height:1.65;color:var(--dim)}.method b{color:var(--ink)}
+footer{color:var(--dim);font-size:14px;text-align:center;margin-top:40px;line-height:1.7}
+</style></head><body><div class="wrap">
+<header><div class="kicker">pics or it didn't happen</div>
+<nav><a href="../">Wrap my 2026</a> · <a href="../all/">2026 for everyone</a> · <a href="../leaderboard/">Leaderboard</a> · <a href="../vs/">Compare rivals</a> · <a href="../method/">Method &amp; proof</a></nav></header>
+<header><h1>2026 for <span class="rank">everyone</span></h1><p class="sub">The whole poidh year, counted as poidh displays it — non-canceled 2026 bounties on Ethereum, Arbitrum &amp; Base, with canceled tallied separately so both views reconcile.</p></header><section class="slide" id="out">Loading the year…</section>
+<footer>Built for <a href="https://poidh.xyz/base/bounty/1592">poidh bounty #1592</a> · open source (MIT) · read-only, never asks you to sign anything.</footer>
+</div><script>const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+fetch('../population.json').then(r=>r.json()).then(p=>{const g=p.global,eth=w=>(Number(BigInt(w))/1e18).toFixed(3);
+const months=Object.entries(g.byMonth),max=Math.max(...months.map(m=>m[1]));
+document.querySelector('#out').innerHTML=`<div class="eyebrow">global wrap · snapshot ${new Date(p.generatedAt*1000).toISOString().slice(0,10)} UTC</div>
+<div class="grid">
+<div class="stat"><b>${g.bounties2026}</b><span>live bounties counted</span></div>
+<div class="stat"><b>${g.claims2026.toLocaleString()}</b><span>claims on them</span></div>
+<div class="stat"><b>${p.population.claims.toLocaleString()}</b><span>proof hunters ranked</span></div>
+<div class="stat"><b>${p.population.wins}</b><span>winners</span></div>
+<div class="stat"><b>${g.completed}</b><span>bounties completed</span></div>
+<div class="stat"><b>${eth(g.paidWei)} ETH</b><span>paid out (gross)</span></div>
+<div class="stat"><b>${eth(g.openWei)} ETH</b><span>still open</span></div>
+<div class="stat"><b>${g.canceled}</b><span>canceled (excluded, ${g.canceledClaims} claims)</span></div></div>
+<p class="sub">By chain: ${Object.entries(g.byChain).map(([c,n])=>esc(c)+' ×'+n).join(' · ')}</p>
+<div class="eyebrow" style="margin-top:20px">heatmap · bounties posted by month</div>
+<div class="heat">${months.map(([m,n])=>`<div title="${m}: ${n} bounties" style="background:rgba(255,178,36,${0.15+0.85*n/max});color:${n/max>0.55?'#1a1206':'var(--dim)'}">${n}</div>`).join('')}</div>
+<div class="heat">${months.map(([m])=>`<div style="background:none;aspect-ratio:auto;font-size:10px">${m.slice(5)}</div>`).join('')}</div>
+<p class="sub">Dataset: <a href="../population.json">population.json</a> · <a href="../population.csv">population.csv</a></p>`;});
+</script></body></html>
