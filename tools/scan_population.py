@@ -84,8 +84,14 @@ def main():
                 wallets[addr]["earnedWei"] += amt
 
     keys = ("claims", "wins", "created", "earnedWei", "postedWei")
+    # Sixth board: sharpshooters — win rate (basis points, wins/claims)
+    # among wallets with 10+ claims, so 1-for-1 wallets can't top it.
+    for w in wallets.values():
+        w["winRate"] = round(w["wins"] / w["claims"] * 10000) if w["claims"] >= 10 else 0
     dist = {k: sorted([w[k] for w in wallets.values() if w[k] > 0], reverse=True)
             for k in keys}
+    dist["winRate"] = sorted([w["winRate"] for w in wallets.values()
+                              if w["claims"] >= 10], reverse=True)
 
     # Leaderboards: top 50 per category, handles/pfps resolved once here
     # so the static app needs no extra requests to render them.
@@ -95,6 +101,12 @@ def main():
         top = sorted(wallets.items(), key=lambda kv: -kv[1][k])[:50]
         boards[k] = [{"address": a, "value": w[k]} for a, w in top if w[k] > 0]
         need_profiles.update(e["address"] for e in boards[k])
+    top = sorted(((a, w) for a, w in wallets.items() if w["claims"] >= 10),
+                 key=lambda kv: (-kv[1]["winRate"], -kv[1]["wins"]))[:50]
+    boards["winRate"] = [{"address": a, "value": w["winRate"],
+                          "wins": w["wins"], "claims": w["claims"]}
+                         for a, w in top]
+    need_profiles.update(e["address"] for e in boards["winRate"])
     profiles = {}
     def fetch_profile(addr):
         d = fetch_json(f"https://poidh.xyz/account/{addr}/data")
@@ -116,7 +128,7 @@ def main():
                       "byMonth": dict(sorted(g["byMonth"].items())),
                       "totalCreated2026": g["bounties2026"] + g["canceled"],
                       "wallets": len(wallets)},
-           "population": {k: len(v) for k, v in dist.items()},
+           "population": {k: len(v) for k, v in dist.items()},  # winRate: wallets with 10+ claims
            "distributions": dist,
            "leaderboards": boards}
     with open("population.json", "w") as f:
