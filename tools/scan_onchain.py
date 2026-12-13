@@ -21,7 +21,7 @@ Contracts (verified on Sourcify, PoidhV3, fee 250 bps):
   arbitrum 0x5555Fa783936C260f77385b4E153B9725feF1719
   base     0x5555Fa783936C260f77385b4E153B9725feF1719
 """
-import concurrent.futures, json, os, random, re, subprocess, sys, time, urllib.request
+import concurrent.futures, json, os, random, re, subprocess, sys, threading, time, urllib.request
 from collections import defaultdict
 
 MULTICALL3 = "0xcA11bde05977b3631167028862bE2a173976ca11"
@@ -433,6 +433,39 @@ def _infura_chunk(address, frm, to, key):
         raise RuntimeError(("infura response: " + str(d)[:300])
                            .replace(key, "<INFURA_API_KEY>"))
     return d["result"]
+
+class _RateLimiter:
+    """Global request pacing shared by all workers.
+
+    Infura free tier: 500 credits/s, eth_getLogs = 255 credits, so
+    1.8 req/s total = 459 credits/s stays under the cap while 4
+    workers overlap request latency (sequential run #9 throttled at
+    0.25s spacing then crawled at the 2.0s delay cap, ~6.7% in
+    18min). acquire() sleeps under the lock so request STARTS are
+    spaced; the requests themselves then run in parallel.
+    Throttling is shared: one worker hitting -32005 sets a cooldown
+    every worker waits out and permanently halves the rate (floor
+    ~0.45 req/s), instead of each worker backing off alone while
+    the others keep hammering."""
+    def __init__(self, rate):
+        self.interval = 1.0 / rate
+        self.lock = threading.Lock()
+        self.next_start = 0.0
+        self.cooldown_until = 0.0
+    def acquire(self):
+        with self.lock:
+            now = time.monotonic()
+            wait = max(self.next_start, self.cooldown_until) - now
+            if wait > 0:
+                time.sleep(wait)
+            self.next_start = time.monotonic() + self.interval
+    def throttle(self, wait):
+        with self.lock:
+            self.cooldown_until = max(self.cooldown_until,
+                                      time.monotonic() + wait)
+            self.interval = min(self.interval * 2, 2.2)
+            return 1.0 / self.interval
+
 def scan_indexer_events(root, chain, end_block):
     """Adaptive-chunk, checkpoint-cached event scan via indexer keys.
     Returns (agg, source_label) or (None, reason) when no key is set.
@@ -448,6 +481,7 @@ def scan_indexer_events(root, chain, end_block):
         if not key: return None, "no ETHERSCAN_API_KEY; contract-state fallback"
         fetch = lambda a, b: _etherscan_chunk(1, address, a, b, key)
         span, cap, delay, label = 500_000, 1_000, 0.25, "Etherscan V2 indexer key"
+        workers, rate = 1, None
     elif chain == "base":
         ikey = os.environ.get("INFURA_API_KEY")
         tkey = os.environ.get("TENDERLY_ACCESS_KEY")
@@ -456,19 +490,23 @@ def scan_indexer_events(root, chain, end_block):
             fetch = lambda a, b: _infura_chunk(address, a, b, ikey)
             # Span starts AT the proven 10,000-block range limit
             # (run #8: larger spans were rejected and halved down to
-            # 6,250, wasting ~40% extra requests). 0.25s between
-            # requests; if Infura throttles (credit rate), the loop
-            # retries the SAME span with backoff and permanently
-            # doubles the delay, converging to a sustainable rate
-            # instead of halving the span (which would multiply
-            # requests exactly when we are being rate-limited).
+            # 6,250, wasting ~40% extra requests). 4 workers overlap
+            # request latency behind ONE global limiter at 1.8 req/s
+            # total (255 credits x 1.8 = 459 < 500 credits/s cap);
+            # sequential pacing throttled then crawled (run #9).
+            # Throttle retries the SAME span after a shared cooldown
+            # and halves the global rate — never halves the span,
+            # which would multiply requests while rate-limited.
             span, cap, delay, label = 10_000, 10_000, 0.25, "Infura free tier"
+            workers, rate = 4, 1.8
         elif tkey:
             fetch = lambda a, b: _tenderly_chunk(address, a, b, tkey)
             span, cap, delay, label = 500_000, 1_000, 0.25, "Tenderly gateway key"
+            workers, rate = 1, None
         elif ekey:
             fetch = lambda a, b: _etherscan_chunk(8453, address, a, b, ekey)
             span, cap, delay, label = 500_000, 1_000, 0.25, "Etherscan V2 indexer key"
+            workers, rate = 1, None
         else:
             return None, ("no INFURA_API_KEY (nor Tenderly/Etherscan key); "
                           "contract-state fallback")
@@ -482,6 +520,9 @@ def scan_indexer_events(root, chain, end_block):
             try:
                 rec = json.loads(line); done[(rec["from"], rec["to"])] = rec["logs"]
             except Exception: pass
+    if workers > 1:
+        return _scan_ranges_parallel(chain, fetch, span, cap, workers, rate,
+                                     done, cache_path, end_block, label)
     b = EVENT_LOG_START[chain]
     start_b, chunks, rate_retries = b, 0, 0
     with open(cache_path, "a") as ckpt:
@@ -542,6 +583,99 @@ def scan_indexer_events(root, chain, end_block):
     agg, counts = aggregate_events(logs)
     return agg, f"event logs via {label}, counts={counts}"
 
+
+
+def _scan_ranges_parallel(chain, fetch, span, cap, workers, rate,
+                          done, cache_path, end_block, label):
+    """Parallel fixed-span partition scan (Infura Base).
+
+    Ranges partition [EVENT_LOG_START, end_block] at `span` with no
+    overlap, so checkpoint reuse from sequential runs at the same
+    span hits exactly and logs are never double-counted. Checkpoint
+    appends, the log list, and progress counters are lock-guarded;
+    every fetch passes the shared _RateLimiter. A chunk that errors
+    non-throttle (or returns a full, possibly truncated page) splits
+    and refetches its halves in the same worker; throttle retries
+    the same range after the shared cooldown."""
+    start_b = EVENT_LOG_START[chain]
+    ranges = []
+    b = start_b
+    while b <= end_block:
+        e = min(b + span - 1, end_block)
+        ranges.append((b, e)); b = e + 1
+    total = len(ranges)
+    logs, state = [], {"chunks": 0}
+    lock = threading.Lock()
+    limiter = _RateLimiter(rate)
+    ckpt = open(cache_path, "a")
+    def record(frm, to, chunk, write):
+        with lock:
+            if write:
+                ckpt.write(json.dumps({"from": frm, "to": to,
+                                       "logs": chunk}) + "\n")
+                ckpt.flush()
+            logs.extend(chunk)
+            state["chunks"] += 1
+            if state["chunks"] % 100 == 0 or state["chunks"] == total:
+                print(f"{chain} logs: {state['chunks']} chunks, "
+                      f"{100 * state['chunks'] / max(1, total):.1f}% of "
+                      f"{total}, {len(logs)} logs",
+                      file=sys.stderr, flush=True)
+    def split(frm, to, new_span):
+        out, b = [], frm
+        while b <= to:
+            e = min(b + new_span - 1, to)
+            out.append((b, e)); b = e + 1
+        return out
+    def work(frm, to):
+        if (frm, to) in done:
+            record(frm, to, done[(frm, to)], write=False); return
+        rate_retries = 0
+        while True:
+            limiter.acquire()
+            try:
+                chunk = fetch(frm, to)
+            except Exception as ex:
+                msg = str(ex).lower()
+                m = re.search(r"exceeds limit of (\d+)", msg)
+                if m and to - frm + 1 > int(m.group(1)):
+                    print(f"{chain} logs: range limit {m.group(1)}, "
+                          f"splitting {frm}-{to}", file=sys.stderr, flush=True)
+                    for a, e in split(frm, to, int(m.group(1))): work(a, e)
+                    return
+                if ("429" in msg or "rate" in msg or "too many" in msg
+                        or "credit" in msg or "-32005" in msg) \
+                        and rate_retries < 8:
+                    rate_retries += 1
+                    wait = min(2 ** rate_retries, 30)
+                    new_rate = limiter.throttle(wait)
+                    print(f"{chain} logs: throttled ({ex}), shared "
+                          f"cooldown {wait}s, rate->{new_rate:.2f} req/s",
+                          file=sys.stderr, flush=True)
+                    continue
+                if to - frm + 1 > 1_000:
+                    print(f"{chain} logs: chunk failed ({ex}), "
+                          f"splitting {frm}-{to}", file=sys.stderr, flush=True)
+                    for a, e in split(frm, to, (to - frm + 1) // 2): work(a, e)
+                    return
+                raise
+            if len(chunk) >= cap and to - frm + 1 > 1_000:
+                print(f"{chain} logs: {len(chunk)} results may be "
+                      f"truncated, splitting {frm}-{to}",
+                      file=sys.stderr, flush=True)
+                for a, e in split(frm, to, (to - frm + 1) // 2): work(a, e)
+                return
+            record(frm, to, chunk, write=True)
+            return
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+            futures = [ex.submit(work, a, e) for a, e in ranges]
+            for f in concurrent.futures.as_completed(futures):
+                f.result()  # first hard failure propagates; ckpt kept
+    finally:
+        ckpt.close()
+    agg, counts = aggregate_events(logs)
+    return agg, f"event logs via {label}, counts={counts}"
 
 def scan_chain(name, cfg):
     ch = Chain(name, cfg)
