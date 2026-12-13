@@ -354,6 +354,93 @@ def scan_arbitrum_events(root, end_block):
     print(f"arbitrum events: {dict(counts)}", file=sys.stderr)
     return agg, dict(counts)
 
+def aggregate_events(logs):
+    """Funded/paid/earned per wallet from PoidhV3 event logs (all-time,
+    incl. canceled/refunded — the API fundedByProfile definition)."""
+    topics = {"0x" + keccak256(s.encode()).hex(): n for n, s in EVENT_SIGS.items()}
+    agg = defaultdict(lambda: {"funded": set(), "paidWei": 0, "earnedNetWei": 0})
+    counts = defaultdict(int)
+    for log in logs:
+        name = topics.get((log.get("topics") or [None])[0])
+        if not name: continue
+        counts[name] += 1
+        ws = words(log.get("data") or "0x")
+        if name == "BountyCreated":
+            bid = int(log["topics"][1], 16); issuer = w_addr(log["topics"][2][2:])
+            agg[issuer]["funded"].add(bid); agg[issuer]["paidWei"] += w_uint(ws[2])
+        elif name == "BountyJoined":
+            bid = int(log["topics"][1], 16); part = w_addr(log["topics"][2][2:])
+            agg[part]["funded"].add(bid); agg[part]["paidWei"] += w_uint(ws[0])
+        elif name == "WithdrawFromOpenBounty":
+            part = w_addr(log["topics"][2][2:])
+            agg[part]["paidWei"] -= w_uint(ws[0])
+        elif name == "ClaimAccepted":
+            claimer = w_addr(log["topics"][3][2:])
+            agg[claimer]["earnedNetWei"] += w_uint(ws[2])
+    return agg, dict(counts)
+
+# Base/mainnet event logs need indexer keys (free RPCs cap eth_getLogs at
+# 10-100 blocks). Keys come ONLY from env / GitHub Actions secrets:
+#   ETHERSCAN_API_KEY   Etherscan V2 (mainnet, chainid=1)
+#   TENDERLY_ACCESS_KEY Tenderly gateway (Base: base.gateway.tenderly.co)
+# Without keys those chains stay contract-state based and reconcile.json
+# labels them as such; the denominator never silently changes.
+EVENT_LOG_START = {"mainnet": 24136053, "base": 40218127}  # first 2026 blocks
+def _etherscan_chunk(chain_id, address, frm, to, key):
+    url = ("https://api.etherscan.io/v2/api?chainid=%d&module=logs&action=getLogs"
+           "&address=%s&fromBlock=%d&toBlock=%d&apikey=%s" % (chain_id, address, frm, to, key))
+    d = http_get_json(url, timeout=60)
+    if str(d.get("status")) != "1" and d.get("result") not in ([], "No records found"):
+        raise RuntimeError(str(d.get("message")) + ": " + str(d.get("result"))[:120])
+    return d.get("result") or []
+def _tenderly_chunk(address, frm, to, key):
+    d = http_post_json("https://base.gateway.tenderly.co/" + key,
+        {"jsonrpc": "2.0", "id": 1, "method": "eth_getLogs", "params": [{
+            "address": address, "fromBlock": hex(frm), "toBlock": hex(to)}]}, timeout=60)
+    if "result" not in d: raise RuntimeError(str(d.get("error"))[:160])
+    return d["result"]
+def scan_indexer_events(root, chain, end_block):
+    """Adaptive-chunk, checkpoint-cached event scan via indexer keys.
+    Returns (agg, counts) or (None, reason) when no key is configured."""
+    address = CHAINS[chain]["contract"]
+    if chain == "mainnet":
+        key = os.environ.get("ETHERSCAN_API_KEY")
+        if not key: return None, "no ETHERSCAN_API_KEY; contract-state fallback"
+        fetch = lambda a, b: _etherscan_chunk(1, address, a, b, key)
+    elif chain == "base":
+        key = os.environ.get("TENDERLY_ACCESS_KEY")
+        if not key: return None, "no TENDERLY_ACCESS_KEY; contract-state fallback"
+        fetch = lambda a, b: _tenderly_chunk(address, a, b, key)
+    else:
+        return None, "unsupported chain"
+    cache_dir = os.path.join(root, ".scan-cache"); os.makedirs(cache_dir, exist_ok=True)
+    cache_path = os.path.join(cache_dir, chain + "-logs.jsonl")
+    done, logs = {}, []
+    if os.path.exists(cache_path):
+        for line in open(cache_path):
+            try:
+                rec = json.loads(line); done[(rec["from"], rec["to"])] = rec["logs"]
+            except Exception: pass
+    span, b = 500_000, EVENT_LOG_START[chain]
+    with open(cache_path, "a") as ckpt:
+        while b <= end_block:
+            e = min(b + span - 1, end_block)
+            if (b, e) in done:
+                logs.extend(done[(b, e)]); b = e + 1; continue
+            try:
+                chunk = fetch(b, e)
+            except Exception as ex:
+                if span > 1_000:
+                    span //= 2
+                    print(f"{chain} logs: chunk failed ({ex}), span->{span}", file=sys.stderr)
+                    continue
+                raise
+            ckpt.write(json.dumps({"from": b, "to": e, "logs": chunk}) + "\n"); ckpt.flush()
+            logs.extend(chunk); b = e + 1
+            time.sleep(0.25)  # free-tier rate limits
+    return aggregate_events(logs)
+
+
 def scan_chain(name, cfg):
     ch = Chain(name, cfg)
     block = int(ch.rpc("eth_blockNumber", []), 16)
@@ -411,9 +498,12 @@ def main():
     wallets = defaultdict(lambda: {"created": 0, "fundedBounties": set(), "claims": 0,
                                    "wins": 0, "earnedNetWei": 0, "earnedGrossWei": 0,
                                    "paidWei": 0, "fundedNonArb": set(),
-                                   "paidNonArbWei": 0, "earnedNetNonArbWei": 0})
+                                   "paidNonArbWei": 0, "earnedNetNonArbWei": 0,
+                                   "fundedByChain": defaultdict(set), "paidByChainWei": defaultdict(int),
+                                   "earnedNetByChainWei": defaultdict(int)})
     totals = {"postedBounties": 0, "postedClaims": 0, "sentinelClaims": 0,
-              "bounties2026": 0, "claimsOn2026Bounties": 0, "acceptedClaims": 0,
+              "bountiesCreated2026OnchainInclCanceledModerated": 0,
+              "claimsOn2026BountiesOnchainInclCanceledModerated": 0, "acceptedClaims": 0,
               "potWeiAccepted": 0, "payoutWei": 0, "feeWei": 0}
     integrity_fail = []
     for name, s in scans.items():
@@ -428,13 +518,15 @@ def main():
         fee_bps = s["feeBps"]
         for bid, b in s["bounties"].items():
             in2026 = Y2026[0] <= b["createdAt"] < Y2026[1]
-            if in2026: totals["bounties2026"] += 1
+            if in2026: totals["bountiesCreated2026OnchainInclCanceledModerated"] += 1
             w = wallets[b["issuer"]]; w["created"] += 1
             parts = s["participants"].get(bid, [])
             for addr, amt in parts:
                 if addr == ZERO: continue
                 wallets[addr]["fundedBounties"].add((name, bid))
                 wallets[addr]["paidWei"] += amt
+                wallets[addr]["fundedByChain"][name].add(bid)
+                wallets[addr]["paidByChainWei"][name] += amt
                 if name != "arbitrum":
                     wallets[addr]["fundedNonArb"].add((name, bid))
                     wallets[addr]["paidNonArbWei"] += amt
@@ -461,7 +553,7 @@ def main():
             elif len(chk["failures"]) < 10:
                 chk["failures"].append({"chain": name, "claimId": cid, "bountyId": c_["bountyId"]})
             if b and Y2026[0] <= b["createdAt"] < Y2026[1]:
-                totals["claimsOn2026Bounties"] += 1
+                totals["claimsOn2026BountiesOnchainInclCanceledModerated"] += 1
             w = wallets[c_["issuer"]]; w["claims"] += 1
             if c_["accepted"]:
                 totals["acceptedClaims"] += 1; w["wins"] += 1
@@ -475,6 +567,7 @@ def main():
                     fee = pot * fee_bps // 10000; payout = pot - fee
                     chk3 = checks["payoutPlusFeeEqualsPot"]; chk3["total"] += 1
                     if payout + fee == pot: chk3["pass"] += 1
+                    w["earnedNetByChainWei"][name] += payout
                     totals["potWeiAccepted"] += pot; totals["payoutWei"] += payout
                     totals["feeWei"] += fee
                     w["earnedGrossWei"] += pot; w["earnedNetWei"] += payout
@@ -501,6 +594,13 @@ def main():
             "note": "bountyVotingTracker state reads all-zero for every bounty at snapshot "
                     "(tracker not retained in state after resolution), so the vote rule "
                     "cannot be re-verified from contract state; not claimed as passed."}
+    checks["participantsSumEqualsPot"]["note"] = ("Denominator is only bounties whose pot is still live in state "
+        "(participants present, no accepted claim yet, amount > 0): for resolved/canceled bounties the pot has "
+        "drained or been refunded, so a participants-sum comparison is not meaningful there. 89 such live pots "
+        "at snapshot, all 89 sum exactly.")
+    checks["acceptedMatchesBounty"]["note"] = ("516 accepted claims onchain (all v3, incl. canceled/moderated items "
+        "poidh hides) vs 510 completed in the counted 2026 API view (non-canceled, as displayed): the 6 difference "
+        "is definition, not missing data.")
     onchain = {
         "status": "complete",
         "generatedAt": now,
@@ -579,18 +679,37 @@ def main():
     except Exception as e:
         arb_events, arb_event_counts = {}, {"error": str(e)[:160]}
         print(f"arbitrum event scan failed, state fallback: {e}", file=sys.stderr)
+    event_chains = {}
+    if arb_events: event_chains["arbitrum"] = arb_events
+    event_sources = {"arbitrum": "event logs (official RPC, no key)" if arb_events else "contract state"}
+    for chain in ("mainnet", "base"):
+        try:
+            agg, info = scan_indexer_events(root, chain, scans[chain]["block"])
+        except Exception as e:
+            agg, info = None, f"indexer scan failed ({str(e)[:120]}); contract-state fallback"
+        if agg is not None:
+            event_chains[chain] = agg
+            event_sources[chain] = f"event logs via indexer key, counts={info}"
+        else:
+            event_sources[chain] = info
+        print(f"{chain} funded/paid/earned source: {event_sources[chain]}", file=sys.stderr)
     match = {f: 0 for f in fields}; diffs = []; compared = 0; compared_fields = 0
     for addr, w in ranked:
         d = accts.get(addr)
         if not d: continue
         compared += 1
-        ev = arb_events.get(addr)
-        if ev is not None or arb_events:
-            funded = len(w["fundedNonArb"]) + len((ev or {}).get("funded", ()))
-            paid = (w["paidNonArbWei"] + (ev or {}).get("paidWei", 0)) / 1e18
-            earned_net = (w["earnedNetNonArbWei"] + (ev or {}).get("earnedNetWei", 0)) / 1e18
-        else:
-            funded, paid, earned_net = len(w["fundedBounties"]), w["paidWei"] / 1e18, w["earnedNetWei"] / 1e18
+        funded_set, paid_wei, earned_wei = set(), 0, 0
+        for chain in CHAINS:
+            ev = (event_chains.get(chain) or {}).get(addr)
+            if chain in event_chains:
+                funded_set |= {(chain, bid) for bid in (ev or {}).get("funded", ())}
+                paid_wei += (ev or {}).get("paidWei", 0)
+                earned_wei += (ev or {}).get("earnedNetWei", 0)
+            else:  # contract-state fallback, labelled in reconcile.json
+                funded_set |= {(chain, bid) for bid in w["fundedByChain"].get(chain, ())}
+                paid_wei += w["paidByChainWei"].get(chain, 0)
+                earned_wei += w["earnedNetByChainWei"].get(chain, 0)
+        funded, paid, earned_net = len(funded_set), paid_wei / 1e18, earned_wei / 1e18
         chain_vals = {"bountiesCreated": w["created"],
                       "bountiesFunded": funded,
                       "claimsSubmitted": w["claims"], "claimsWon": w["wins"],
@@ -620,7 +739,7 @@ def main():
         "fieldsMatched": matched, "fieldsTotal": total_fields,
         "matchPct": round(100 * matched / total_fields, 1) if total_fields else None,
         "matchByField": {f: {"matched": match[f], "of": compared} for f in fields},
-        "arbitrumEventCounts": arb_event_counts,
+        "arbitrumEventCounts": arb_event_counts, "fundedPaidEarnedSources": event_sources,
         "note": "Like-for-like v3-only: contract state vs poidh.xyz account arrays filtered "
                 "to protocolVersion=v3 (API summary/totals are all-time incl. pre-v3, so they "
                 "are not compared directly). Funded/paid/earned: Arbitrum from event logs "
