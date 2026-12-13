@@ -4,7 +4,7 @@ keep 2026 activity, and emit:
   - population.json: global totals (with explicit definitions for
     reconciliation), per-wallet distributions used for percentile/rank
     (claims submitted, wins, bounties created, ETH earned gross,
-    ETH posted in bounties created), and top-25 leaderboards with
+    ETH posted in bounties created), and top-50 leaderboards with
     resolved handles/pfps.
   - population.csv: the full per-wallet dataset, downloadable.
 Open methodology: re-run any time to refresh. Definitions:
@@ -87,12 +87,12 @@ def main():
     dist = {k: sorted([w[k] for w in wallets.values() if w[k] > 0], reverse=True)
             for k in keys}
 
-    # Leaderboards: top 25 per category, handles/pfps resolved once here
+    # Leaderboards: top 50 per category, handles/pfps resolved once here
     # so the static app needs no extra requests to render them.
     boards = {}
     need_profiles = set()
     for k in keys:
-        top = sorted(wallets.items(), key=lambda kv: -kv[1][k])[:25]
+        top = sorted(wallets.items(), key=lambda kv: -kv[1][k])[:50]
         boards[k] = [{"address": a, "value": w[k]} for a, w in top if w[k] > 0]
         need_profiles.update(e["address"] for e in boards[k])
     profiles = {}
