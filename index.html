@@ -96,6 +96,7 @@ dialog::backdrop{background:rgba(0,0,0,.7)}
 </head>
 <body>
 <div class="wrap">
+<noscript><section class="slide"><div class="eyebrow">javascript is off</div><div class="big" style="font-size:30px">Your wrap needs JavaScript</div><p class="sub">poidh Wrapped 2026 reads poidh's public JSON in your browser (read-only, nothing to sign), so the story, ranks and share cards need JavaScript enabled. The year so far, from the latest population snapshot: <b>627 live bounties · 5,783 claims · 1,334 proof hunters ranked · 278 winners · 13.904 ETH paid out (gross)</b> across Ethereum, Arbitrum &amp; Base (canceled bounties excluded; snapshot 2026-12-13 UTC, refreshed daily). Raw data: <a href="population.json">population.json</a> · <a href="population.csv">population.csv</a>. Built for <a href="https://poidh.xyz/base/bounty/1592">poidh bounty #1592</a>.</p></section></noscript>
 <header>
   <div class="kicker">pics or it didn't happen</div>
   <h1>poidh Wrapped 2026<br><span class="rank">your year in proofs, ranked</span></h1>
@@ -119,7 +120,7 @@ dialog::backdrop{background:rgba(0,0,0,.7)}
     <p><b>Live, and matching what you see:</b> your wrap is read from poidh.xyz <em>right now</em>, so the numbers match your poidh profile exactly — including any pre-v3 history poidh shows — with no waiting for tomorrow's snapshot. A claim you submit today is in your wrap today. Moderated or hidden entries that poidh itself doesn't display don't inflate anyone's numbers here either.</p>
     <p id="engineProof"><b>The engine underneath:</b> we also read the full PoidhV3 contract state on all three chains — every bounty, claim and participant struct at pinned snapshot blocks — completeness-gated, so the scan fails loudly if a single id is unaccounted for. Loading the latest proof…</p>
     <p><b>Dataset:</b> the whole population scan is downloadable — <a href="population.json">population.json</a> · <a href="population.csv">population.csv</a> (every wallet's claims, wins, bounties created, ETH earned/posted). Check our maths, build on it, beat us with it.</p>
-    <p><b>Honest limits:</b> claim timestamps come from the account JSON while population claims are counted on 2026-created bounties, so a late-2025 bounty claimed in 2026 can differ by a hair between your wrap and the ranking. Pots for wins are fetched per bounty; a failed fetch understates earned ETH rather than guessing. Snapshot date is in the footer.</p>
+    <p><b>Honest limits:</b> claim timestamps come from the account JSON while population claims are counted on 2026-created bounties, so a late-2025 bounty claimed in 2026 can differ by a hair between your wrap and the ranking. Pots for wins are fetched per bounty; a failed fetch understates earned ETH rather than guessing. Snapshot date is in the footer. Farcaster: cast sharing works and the embed meta + manifest are served, but the signed <code>accountAssociation</code> is <b>unsigned</b> — the owner has no Farcaster account to sign it — so this is not a verified Farcaster mini-app, and we don't claim otherwise.</p>
   </div>
 </section>
 <footer>
@@ -400,7 +401,8 @@ function render(w){
     <div id="compareOut"></div>
   </section>
   <div class="actions">
-    <button class="primary" onclick="shareCard(1200,675)">⬇ Share card for X (1200×675)</button>
+    <button class="primary" onclick="shareNative()">📤 Share PNG card…</button>
+    <button onclick="shareCard(1200,675)">⬇ Share card for X (1200×675)</button>
     <button onclick="shareCard(1080,1350)">⬇ Portrait card (1080×1350)</button>
     <button onclick="postX()">Post on X</button>
     <button onclick="castIt()">Cast on Farcaster</button>
@@ -460,7 +462,7 @@ function shareText(w){
 function copyText(){navigator.clipboard.writeText(shareText(LAST)+" "+location.href);$("#status").textContent="Share text copied ✓";}
 function postX(){window.open("https://twitter.com/intent/tweet?text="+encodeURIComponent(shareText(LAST))+"&url="+encodeURIComponent(location.href),"_blank");}
 function castIt(){window.open("https://warpcast.com/~/compose?text="+encodeURIComponent(shareText(LAST)+" "+location.href),"_blank");}
-async function shareCard(W,H){
+async function drawShareCard(W,H){
   const w=LAST,c=document.createElement("canvas");c.width=W;c.height=H;const x=c.getContext("2d");
   const g=x.createLinearGradient(0,0,W,H);g.addColorStop(0,"#241a10");g.addColorStop(1,"#0d0b08");
   x.fillStyle=g;x.fillRect(0,0,W,H);
@@ -496,34 +498,61 @@ async function shareCard(W,H){
   y+=W*.088;x.fillStyle="#f5ead9";x.font=`700 ${W*.032}px system-ui`;x.fillText(w.name,pad,y);
   x.fillStyle="#b8a88f";x.font=`500 ${W*.024}px system-ui`;
   x.fillText("your year in proofs, ranked · built for poidh bounty #1592",pad,H*.935);
+  return c;
+}
+async function shareCard(W,H){
+  const c=await drawShareCard(W,H);
   const a=document.createElement("a");a.download=`poidh-wrapped-2026-${W}x${H}.png`;a.href=c.toDataURL("image/png");a.click();
-  $("#status").textContent=`Share card ${W}×${H} downloaded ✓`;
+  $("#status").textContent=`Share card ${W}×${H} downloaded ✓ — attach it to your post so the PNG travels with the text.`;
+}
+async function shareNative(){
+  // Web Share API with the PNG attached as a file, where the browser
+  // supports sharing files (mostly mobile). Honest fallback: download
+  // the PNG and open the X composer — X intents cannot attach images.
+  try{
+    const c=await drawShareCard(1200,675);
+    const blob=await new Promise(res=>c.toBlob(res,"image/png"));
+    const file=new File([blob],"poidh-wrapped-2026.png",{type:"image/png"});
+    const payload={files:[file],title:"poidh Wrapped 2026",text:shareText(LAST),url:location.href};
+    if(navigator.canShare&&navigator.canShare(payload)){
+      await navigator.share(payload);
+      $("#status").textContent="Shared with PNG attached ✓";
+      return;
+    }
+    throw new Error("file sharing unsupported");
+  }catch(e){
+    if(e&&e.name==="AbortError")return; // user closed the share sheet
+    await shareCard(1200,675);
+    $("#status").textContent="This browser can't attach files via share — PNG downloaded; attach it in the composer that just opened.";
+    postX();
+  }
 }
 function wrapText(x,text,px,py,maxW,lh){const words=text.split(" ");let line="",yy=py;
   for(const wd of words){if(x.measureText(line+wd).width>maxW&&line){x.fillText(line,px,yy);yy+=lh;line="";}line+=wd+" ";}
   x.fillText(line.trim(),px,yy);}
-const LB_LABELS={claims:"🏹 Hunters",wins:"🏆 Winners",created:"👑 Issuers",earnedWei:"💰 Earners",postedWei:"🎩 Patrons"};
+const LB_LABELS={claims:"🏹 Hunters",wins:"🏆 Winners",created:"👑 Issuers",earnedWei:"💰 Earners",postedWei:"🎩 Patrons",winRate:"🎯 Sharpshooters"};
 function renderLeaderboard(){
   if(!POP?.leaderboards)return;
   const el=$("#leaderboard");el.classList.remove("hidden");
   const board=POP.leaderboards[LB_TAB]||[];
   const me=LAST?.a.address?.toLowerCase();
-  const fmtVal=v=>(LB_TAB==="earnedWei"||LB_TAB==="postedWei")?fmtEth(v)+" Ξ":v;
+  const fmtVal=(v,e)=>LB_TAB==="winRate"?(v/100).toFixed(1)+"%"+(e&&e.claims?` (${e.wins}/${e.claims})`:""):(LB_TAB==="earnedWei"||LB_TAB==="postedWei")?fmtEth(v)+" Ξ":v;
   const inBoard=board.some(e=>e.address===me);
   let meRow="";
   if(me&&!inBoard&&LAST){
     const valMap={claims:LAST.claims.length,wins:LAST.wins.length,created:LAST.created.length,
-      earnedWei:Number(LAST.earned),postedWei:Number(LAST.posted)};
+      earnedWei:Number(LAST.earned),postedWei:Number(LAST.posted),
+      winRate:LAST.claims.length>=10?Math.round(LAST.wins.length/LAST.claims.length*10000):0};
     const r=rankOf(POP.distributions[LB_TAB],valMap[LB_TAB]);
-    if(r)meRow=`<tr class="me"><td>#${r.rank} of ${r.total}</td><td>${esc(LAST.name)} (you)</td><td><b>${fmtVal(valMap[LB_TAB])}</b></td></tr>`;
+    if(r)meRow=`<tr class="me"><td>#${r.rank} of ${r.total}</td><td>${esc(LAST.name)} (you)</td><td><b>${fmtVal(valMap[LB_TAB],{wins:LAST.wins.length,claims:LAST.claims.length})}</b></td></tr>`;
   }
   el.innerHTML=`<div class="eyebrow">the 2026 leaderboard · snapshot ${new Date(POP.generatedAt*1000).toISOString().slice(0,10)} UTC</div>
   <div class="big" style="font-size:32px">Who ran poidh this year?</div>
   <div class="tabs">${Object.keys(LB_LABELS).map(k=>`<button class="${k===LB_TAB?"on":""}" onclick="LB_TAB='${k}';renderLeaderboard()">${LB_LABELS[k]}</button>`).join("")}</div>
   <table>${board.slice(0,50).map((e,i)=>`<tr class="${e.address===me?"me":""}"><td>#${i+1}</td>
     <td>${e.pfpUrl?`<img class="lb-pfp" src="${esc(e.pfpUrl)}" alt="" onerror="this.remove()">`:""}<a href="?w=${esc(e.address)}">${esc(e.handle||e.address.slice(0,6)+"…"+e.address.slice(-4))}</a>${e.address===me?" (you)":""}</td>
-    <td><b>${fmtVal(e.value)}</b></td></tr>`).join("")}${meRow}</table>
-  <p class="sub" style="margin:14px 0 0;font-size:14px">Top ${Math.min(50,board.length)} of ${POP.population[LB_TAB]} ranked wallets. Full dataset: <a href="population.csv">population.csv</a> · <a href="population.json">population.json</a></p>`;
+    <td><b>${fmtVal(e.value,e)}</b></td></tr>`).join("")}${meRow}</table>
+  <p class="sub" style="margin:14px 0 0;font-size:14px">Top ${Math.min(50,board.length)} of ${POP.population[LB_TAB]} ranked wallets${LB_TAB==="winRate"?" with 10+ claims (win % = wins ÷ claims on live 2026 bounties)":""}. Full dataset: <a href="population.csv">population.csv</a> · <a href="population.json">population.json</a></p>`;
 }
 function renderGlobal(){
   const g=POP.global,el=$("#global");el.classList.remove("hidden");
