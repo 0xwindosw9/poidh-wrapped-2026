@@ -22,6 +22,12 @@ jobs:
       - name: Population scan (poidh.xyz JSON)
         id: population
         continue-on-error: true
+        env:
+          # Cold-safe rate (panglima research 2026-12-13): 1 req/s,
+          # 2 workers. Warm runs only refetch ~117 open bounties via
+          # the .scan-cache checkpoint restored above.
+          POIDH_SCAN_MIN_INTERVAL: "1.0"
+          POIDH_SCAN_WORKERS: "2"
         run: python3 tools/scan_population.py
       - name: Onchain scan + reconcile (PoidhV3 contract state)
         if: always()
