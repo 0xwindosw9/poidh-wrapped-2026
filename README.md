@@ -10,6 +10,14 @@ proof gallery, your social circle (favourite issuer, nemesis, winners of your
 bounties), a public leaderboard, compare-any-rival, and receipts for every
 stat down to the on-chain transaction.
 
+## Routes
+
+- `/` — your wrap (story + dashboard, `?w=wallet-or-ENS` deep link)
+- `/all/` — the whole poidh year, month heatmap included
+- `/leaderboard/` — every wallet ranked (`?w=0x…` highlights your row)
+- `/vs/` — rival vs rival, ranks included
+- `/method/` — definitions + contract-state proof + reconcile results
+
 ## How the data is pulled and counted
 
 - **Your wrap**: `GET https://poidh.xyz/account/[address]/data` (public JSON,

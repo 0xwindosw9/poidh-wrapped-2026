@@ -103,6 +103,7 @@ dialog::backdrop{background:rgba(0,0,0,.7)}
   <form id="f"><input id="q" placeholder="Wallet address or ENS name (e.g. kenny.eth)" autocomplete="off" spellcheck="false"><button id="go">Wrap my 2026</button></form>
   <div class="examples">Try: <a data-x="kenny">kenny, the bounty machine</a> · <a data-x="geesmike">geesmike, this bounty's issuer</a> · <a data-x="0x8d41f423ae6b6d887fdf77ad34fae1971d6c06da">a four-time build winner</a> · <a data-x="0x000000000000000000000000000000000000dEaD">a quiet wallet</a></div>
   <div id="status"></div>
+<nav style="text-align:center;margin:6px 0 2px;font-size:15px"><a href="all/">2026 for everyone</a> · <a href="leaderboard/">Leaderboard</a> · <a href="vs/">Compare rivals</a> · <a href="method/">Method &amp; proof</a></nav>
 </header>
 <main id="out"></main>
 <section id="global" class="slide hidden"></section>
@@ -183,6 +184,9 @@ async function run(q){
     LAST=w; render(w);
     $("#status").textContent="";
     history.replaceState(null,"","?w="+w.a.address);
+    document.title=`${w.name} — poidh Wrapped 2026, ranked`;
+    const ogd=document.querySelector('meta[property="og:description"]');
+    if(ogd)ogd.content=`${w.name}: ${w.archetype[0]} — ${w.claims.length} claims, ${w.wins.length} wins in 2026, ranked against every proof hunter of the year. Built for poidh bounty #1592.`;
     renderLeaderboard();
   }catch(err){ $("#status").textContent="⚠ "+err.message; }
   $("#go").disabled=false;
@@ -318,7 +322,7 @@ function storyHtml(w){
     <div class="big" style="font-size:30px">${esc(best.title||best.bounty.title)}</div>
     <img class="proof" src="${esc(proofImg(best.proofUri))}" alt="Proof" onerror="this.remove()">
     <p class="sub">${w.biggestWin&&w.winPots[best.claimId]?`🏆 ${fmtEth(w.winPots[best.claimId])} Ξ pot · `:""}<a href="${esc(best.bounty.url)}">see it on poidh →</a></p></div>`);
-  cards.push(`<div class="card"><div class="eyebrow">your year, month by month</div>
+  cards.push(`<div class="card"><div class="eyebrow">heatmap · your year, month by month</div>
     <div class="big" style="font-size:34px">${w.claims.length?w.months[w.bestMonthIdx]+" proofs in "+MONTHS[w.bestMonthIdx]:"A quiet calendar"}</div>
     ${heatHtml(w)}
     <p class="sub">${w.streak>1?`${w.streak}-month streak of showing up. `:""}${w.firstClaim?`First proof of 2026: “${esc(w.firstClaim.title||w.firstClaim.bounty.title)}”.`:"First proof still unwritten."}</p></div>`);
