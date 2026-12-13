@@ -161,9 +161,9 @@ Arbitrum funded/paid/earned already come from event logs (no key
 needed). Base + mainnet log history needs indexer keys because free
 public RPCs cap `eth_getLogs` at 10–100 blocks: set `ETHERSCAN_API_KEY`
 (Etherscan V2, mainnet — its free tier denies Base) and
-`INFURA_API_KEY` (Infura Core free tier, Base: no block-range cap,
-10,000-result cap, archive included; scanned in 100k-block adaptive
-chunks at ≤2 req/s) as GitHub Actions secrets and
+`INFURA_API_KEY` (Infura Core free tier, Base: proven 10,000-block
+range limit, archive included; scanned in 10k-block chunks with
+0.25s pacing and throttle backoff) as GitHub Actions secrets and
 `tools/scan_onchain.py` picks them up automatically (per-chunk
 checkpoint cache, same completeness gate; `TENDERLY_ACCESS_KEY` is
 still honoured as a Base fallback if ever set). Without a usable key
