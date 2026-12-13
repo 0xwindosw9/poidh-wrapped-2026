@@ -614,9 +614,12 @@ def main():
         "(participants present, no accepted claim yet, amount > 0): for resolved/canceled bounties the pot has "
         "drained or been refunded, so a participants-sum comparison is not meaningful there. 89 such live pots "
         "at snapshot, all 89 sum exactly.")
-    checks["acceptedMatchesBounty"]["note"] = ("516 accepted claims onchain (all v3, incl. canceled/moderated items "
-        "poidh hides) vs 510 completed in the counted 2026 API view (non-canceled, as displayed): the 6 difference "
-        "is definition, not missing data.")
+    _acc = checks["acceptedMatchesBounty"]["total"]
+    _completed = ((pop or {}).get("global") or {}).get("completed")
+    checks["acceptedMatchesBounty"]["note"] = (
+        f"{_acc} accepted claims onchain (all v3, incl. canceled/moderated items "
+        f"poidh hides) vs {_completed} completed in the counted 2026 API view "
+        f"(non-canceled, as displayed): the difference is definition, not missing data.")
     onchain = {
         "status": "complete",
         "generatedAt": now,
@@ -709,7 +712,8 @@ def main():
         else:
             event_sources[chain] = info
         print(f"{chain} funded/paid/earned source: {event_sources[chain]}", file=sys.stderr)
-    match = {f: 0 for f in fields}; diffs = []; compared = 0; compared_fields = 0
+    match = {f: 0 for f in fields}; field_totals = {f: 0 for f in fields}
+    diffs = []; compared = 0; compared_fields = 0
     for addr, w in ranked:
         d = accts.get(addr)
         if not d: continue
@@ -737,7 +741,7 @@ def main():
         for f in fields:
             cv, av = chain_vals[f], api_vals[f]
             if av is None: continue
-            compared_fields += 1
+            compared_fields += 1; field_totals[f] += 1
             ok = abs(cv - av) < 1e-9 if isinstance(cv, float) else cv == av
             if ok: match[f] += 1
             else:
@@ -754,19 +758,23 @@ def main():
         "populationSnapshotGeneratedAt": (pop or {}).get("generatedAt"), "walletsCompared": compared, "fieldsPerWallet": fields,
         "fieldsMatched": matched, "fieldsTotal": total_fields,
         "matchPct": round(100 * matched / total_fields, 1) if total_fields else None,
-        "matchByField": {f: {"matched": match[f], "of": compared} for f in fields},
+        "matchByField": {f: {"matched": match[f], "of": field_totals[f]} for f in fields},
         "arbitrumEventCounts": arb_event_counts, "fundedPaidEarnedSources": event_sources,
         "note": "Like-for-like v3-only: contract state vs poidh.xyz account arrays filtered "
                 "to protocolVersion=v3 (API summary/totals are all-time incl. pre-v3, so they "
                 "are not compared directly). Funded/paid/earned: Arbitrum from event logs "
                 "(all-time incl. canceled/refunded, matching API fundedByProfile; official "
-                "Arbitrum RPC serves 5M-block log ranges without a key), Base/mainnet from "
-                "contract state (free RPCs cap eth_getLogs at 10-100 blocks or require "
-                "archive tokens, so full log history there needs indexer API keys; state "
-                "participants lose canceled/refunded history, hence remaining funded/paid "
-                "differences). claimsSubmitted: state includes moderated/hidden claims the "
-                "API hides — kept honest, not trimmed to match. Denominator unchanged: "
-                "6 fields x 50 wallets. Every difference is published and classified. "
+                "Arbitrum RPC serves 5M-block log ranges without a key); per-chain sources "
+                "are in fundedPaidEarnedSources (mainnet: Etherscan V2 event logs via indexer "
+                "key; Base: contract-state fallback because Etherscan V2 free tier denies "
+                "Base chain 8453 — 'Free API access is not supported for this chain' — and "
+                "free RPCs cap eth_getLogs at 10-100 blocks; state participants lose "
+                "canceled/refunded history, hence remaining funded/paid differences). "
+                "claimsSubmitted: state includes moderated/hidden claims the API hides — "
+                "kept honest, not trimmed to match. Denominator: comparable fields only "
+                f"({total_fields} of {6 * compared} possible; fields whose API value could "
+                "not be fetched are excluded from numerator and denominator, never counted "
+                "as matches). Every difference is published and classified. "
                 "App wrap numbers use the live API so they match poidh.xyz exactly, right "
                 "now — no waiting for tomorrow's snapshot.",
         "differences": diffs,
