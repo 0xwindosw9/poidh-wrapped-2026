@@ -417,6 +417,7 @@ def _infura_chunk(address, frm, to, key):
     """One eth_getLogs against Infura Base. The key rides in the URL
     path, so any transport error is re-raised with the key redacted —
     it must never reach logs, reconcile.json, or stderr."""
+    key = key.strip()
     try:
         d = http_post_json("https://base-mainnet.infura.io/v3/" + key,
             {"jsonrpc": "2.0", "id": 1, "method": "eth_getLogs", "params": [{
@@ -424,8 +425,12 @@ def _infura_chunk(address, frm, to, key):
             timeout=60)
     except Exception as ex:
         raise RuntimeError(str(ex).replace(key, "<INFURA_API_KEY>")[:200]) from None
-    if "result" not in d:
-        raise RuntimeError(str(d.get("error")).replace(key, "<INFURA_API_KEY>")[:200])
+    if not isinstance(d, dict) or "result" not in d:
+        # Surface the whole (redacted) body: run7 failed with error=None,
+        # which hid whether the key, project, or network enablement was
+        # at fault. Never include the key itself.
+        raise RuntimeError(("infura response: " + str(d)[:300])
+                           .replace(key, "<INFURA_API_KEY>"))
     return d["result"]
 def scan_indexer_events(root, chain, end_block):
     """Adaptive-chunk, checkpoint-cached event scan via indexer keys.
@@ -693,9 +698,11 @@ def main():
     ranked = sorted(wallets.items(),
                     key=lambda kv: -(kv[1]["claims"] + kv[1]["created"] + len(kv[1]["fundedBounties"])))[:50]
     def fetch_acct(addr):
-        try: return addr, http_get_json(f"https://poidh.xyz/account/{addr}/data")
-        except Exception: return addr, None
-    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as ex:
+        for attempt in range(4):
+            try: return addr, http_get_json(f"https://poidh.xyz/account/{addr}/data")
+            except Exception: time.sleep(2 * (attempt + 1))
+        return addr, None
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
         accts = dict(ex.map(fetch_acct, [a for a, _ in ranked]))
     fields = ["bountiesCreated", "bountiesFunded", "claimsSubmitted", "claimsWon",
               "ethEarnedNet", "ethPaid"]
@@ -710,9 +717,13 @@ def main():
                        and (c.get("bounty") or {}).get("currency") == "eth"
                        and (c.get("bounty") or {}).get("dataUrl")})
     def fetch_bounty(url):
-        try: return url, http_get_json(url)
-        except Exception: return url, None
-    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as ex:
+        # 16 parallel workers rate-limited poidh.xyz in run7: 37/50
+        # ethEarnedNet fields became non-comparable. Go slow + retry.
+        for attempt in range(5):
+            try: return url, http_get_json(url)
+            except Exception: time.sleep(2 * (attempt + 1))
+        return url, None
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
         bounty_data = dict(ex.map(fetch_bounty, win_urls))
     def api_v3(d):
         v3b = [b for b in d.get("bounties") or [] if b.get("protocolVersion") == "v3"]
