@@ -381,8 +381,9 @@ def aggregate_events(logs):
 
 # Base/mainnet event logs need indexer keys (free RPCs cap eth_getLogs at
 # 10-100 blocks). Keys come ONLY from env / GitHub Actions secrets:
-#   ETHERSCAN_API_KEY   Etherscan V2 (mainnet, chainid=1)
-#   TENDERLY_ACCESS_KEY Tenderly gateway (Base: base.gateway.tenderly.co)
+#   ETHERSCAN_API_KEY   Etherscan V2 multichain (mainnet chainid=1,
+#                       Base chainid=8453 — one key covers both)
+#   TENDERLY_ACCESS_KEY Tenderly gateway (Base fallback if ever set)
 # Without keys those chains stay contract-state based and reconcile.json
 # labels them as such; the denominator never silently changes.
 EVENT_LOG_START = {"mainnet": 24136053, "base": 40218127}  # first 2026 blocks
@@ -408,9 +409,16 @@ def scan_indexer_events(root, chain, end_block):
         if not key: return None, "no ETHERSCAN_API_KEY; contract-state fallback"
         fetch = lambda a, b: _etherscan_chunk(1, address, a, b, key)
     elif chain == "base":
-        key = os.environ.get("TENDERLY_ACCESS_KEY")
-        if not key: return None, "no TENDERLY_ACCESS_KEY; contract-state fallback"
-        fetch = lambda a, b: _tenderly_chunk(address, a, b, key)
+        # Etherscan V2 serves Base (chainid=8453) with the same key;
+        # Tenderly gateway is only a fallback (its free tier closed).
+        key = os.environ.get("ETHERSCAN_API_KEY")
+        tkey = os.environ.get("TENDERLY_ACCESS_KEY")
+        if key:
+            fetch = lambda a, b: _etherscan_chunk(8453, address, a, b, key)
+        elif tkey:
+            fetch = lambda a, b: _tenderly_chunk(address, a, b, tkey)
+        else:
+            return None, "no ETHERSCAN_API_KEY; contract-state fallback"
     else:
         return None, "unsupported chain"
     cache_dir = os.path.join(root, ".scan-cache"); os.makedirs(cache_dir, exist_ok=True)
@@ -429,6 +437,14 @@ def scan_indexer_events(root, chain, end_block):
                 logs.extend(done[(b, e)]); b = e + 1; continue
             try:
                 chunk = fetch(b, e)
+                # Indexer getLogs caps results (Etherscan: 1000) without
+                # an error; a full page may be truncated, so split and
+                # refetch rather than checkpoint incomplete logs.
+                if len(chunk) >= 1000 and span > 1_000:
+                    span //= 2
+                    print(f"{chain} logs: {len(chunk)} results may be "
+                          f"truncated, span->{span}", file=sys.stderr)
+                    continue
             except Exception as ex:
                 if span > 1_000:
                     span //= 2

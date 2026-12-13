@@ -53,8 +53,8 @@ def fetch_bounty(job):
     try:
         d = fetch_json(f"https://poidh.xyz/{chain}/bounty/{i}/data")
     except Exception:
-        return ("failed", chain, None)
-    return ("ok", chain, d if d and d.get("id") else None)
+        return ("failed", chain, i, None)
+    return ("ok", chain, i, d if d and d.get("id") else None)
 
 def completeness_gate(out):
     """Refuse to overwrite a good snapshot with a partial one."""
@@ -82,13 +82,29 @@ def completeness_gate(out):
 
 def main():
     jobs = [(c, i) for c, (lo, hi) in CHAINS.items() for i in range(lo, hi + 1)]
-    bounties, failed = [], 0
-    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
-        for status, chain, d in ex.map(fetch_bounty, jobs):
+    bounties, failed_jobs = [], []
+    # 4 workers, not 8: poidh.xyz rate-limits bursts (429s failed run #4
+    # on 2026-12-13); a slower first pass plus a gentle second pass over
+    # only the failed ids lands far more than hammering harder.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+        for status, chain, i, d in ex.map(fetch_bounty, jobs):
             if status == "failed":
-                failed += 1
+                failed_jobs.append((chain, i))
             elif d:
                 bounties.append(d)
+    if failed_jobs:
+        print(f"retrying {len(failed_jobs)} failed fetches slowly",
+              file=sys.stderr)
+        time.sleep(10)  # let any rate-limit window cool down
+        still_failed = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+            for status, chain, i, d in ex.map(fetch_bounty, failed_jobs):
+                if status == "failed":
+                    still_failed.append((chain, i))
+                elif d:
+                    bounties.append(d)
+        failed_jobs = still_failed
+    failed = len(failed_jobs)
     print(f"fetched {len(bounties)} bounties, {failed} fetches failed "
           f"after retries (of {len(jobs)} ids probed)", file=sys.stderr)
     if failed > MAX_FAIL_RATE * len(jobs):
@@ -171,7 +187,7 @@ def main():
         p = (d or {}).get("profile") or {}
         return addr, {"handle": p.get("farcasterHandle") or p.get("twitterHandle") or p.get("name"),
                       "pfpUrl": p.get("pfpUrl")}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as ex:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as ex:
         for addr, prof in ex.map(fetch_profile, sorted(need_profiles)):
             profiles[addr] = prof
     for k in boards:
