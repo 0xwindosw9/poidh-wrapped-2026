@@ -10,12 +10,12 @@ concurrency: {group: refresh-snapshots, cancel-in-progress: false}
 jobs:
   scan:
     runs-on: ubuntu-latest
-    # 180, not 60: a cold Base event-log backfill is ~2,963 Infura
-    # chunks at the proven 0.45 req/s pacing (~110 min) on top of the
-    # population + contract-state scans. The 60-min cap killed that
-    # run mid-backfill (2026-12-13) before snapshots could land.
-    # Warm runs reuse .scan-cache and finish far sooner.
-    timeout-minutes: 180
+    # 90: cold Base backfill via Ankr Freemium is ~9,898 chunks of
+    # 3,000 blocks at 10 req/s (~17 min) in 10-min budget slices with
+    # cache saves between slices, plus population + state scans.
+    # (Infura fallback at 0.45 req/s would exceed this and simply
+    # resume from checkpoint next run — gate keeps label honest.)
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       # Restore/save split (panglima research 2026-12-13): the combined
@@ -46,7 +46,7 @@ jobs:
       # Checkpoint insurance: save whatever .scan-cache holds BEFORE
       # the long onchain/Base backfill, under its own key (cache keys
       # are immutable, so this cannot reuse the final save's key).
-      # If the job is later cancelled or hits the 180-min timeout and
+      # If the job is later cancelled or hits the job timeout and
       # the final always() save below is cut off by the runner, this
       # earlier checkpoint still landed and the next run restores it
       # via the scan-cache- restore-key prefix.
@@ -58,15 +58,95 @@ jobs:
         with:
           path: .scan-cache
           key: scan-cache-${{ github.run_id }}-pre-onchain
+      - name: Base event-log backfill slice 1 (10-min budget)
+        if: always()
+        continue-on-error: true
+        env:
+          ANKR_API_KEY: ${{ secrets.ANKR_API_KEY }}
+          INFURA_API_KEY: ${{ secrets.INFURA_API_KEY }}
+        run: |
+          if [ -f .scan-cache/base-complete ]; then echo "Base coverage already 100%"; exit 0; fi
+          set +e; python3 tools/scan_onchain.py --base-logs-only --budget-seconds 600; rc=$?; set -e
+          if [ $rc -eq 3 ]; then echo "slice ended, checkpoint kept, next slice resumes"; exit 0; fi
+          if [ $rc -eq 2 ]; then echo "::warning::no ANKR_API_KEY/INFURA_API_KEY secret; Base stays labelled fallback"; exit 0; fi
+          exit $rc
+      - name: Save Base checkpoint after slice 1
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: actions/cache/save@v4
+        with:
+          path: .scan-cache
+          key: scan-cache-${{ github.run_id }}-base-slice1
+      - name: Base event-log backfill slice 2 (10-min budget)
+        if: always()
+        continue-on-error: true
+        env:
+          ANKR_API_KEY: ${{ secrets.ANKR_API_KEY }}
+          INFURA_API_KEY: ${{ secrets.INFURA_API_KEY }}
+        run: |
+          if [ -f .scan-cache/base-complete ]; then echo "Base coverage already 100%"; exit 0; fi
+          set +e; python3 tools/scan_onchain.py --base-logs-only --budget-seconds 600; rc=$?; set -e
+          if [ $rc -eq 3 ]; then echo "slice ended, checkpoint kept, next slice resumes"; exit 0; fi
+          if [ $rc -eq 2 ]; then echo "::warning::no ANKR_API_KEY/INFURA_API_KEY secret; Base stays labelled fallback"; exit 0; fi
+          exit $rc
+      - name: Save Base checkpoint after slice 2
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: actions/cache/save@v4
+        with:
+          path: .scan-cache
+          key: scan-cache-${{ github.run_id }}-base-slice2
+      - name: Base event-log backfill slice 3 (10-min budget)
+        if: always()
+        continue-on-error: true
+        env:
+          ANKR_API_KEY: ${{ secrets.ANKR_API_KEY }}
+          INFURA_API_KEY: ${{ secrets.INFURA_API_KEY }}
+        run: |
+          if [ -f .scan-cache/base-complete ]; then echo "Base coverage already 100%"; exit 0; fi
+          set +e; python3 tools/scan_onchain.py --base-logs-only --budget-seconds 600; rc=$?; set -e
+          if [ $rc -eq 3 ]; then echo "slice ended, checkpoint kept, next slice resumes"; exit 0; fi
+          if [ $rc -eq 2 ]; then echo "::warning::no ANKR_API_KEY/INFURA_API_KEY secret; Base stays labelled fallback"; exit 0; fi
+          exit $rc
+      - name: Save Base checkpoint after slice 3
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: actions/cache/save@v4
+        with:
+          path: .scan-cache
+          key: scan-cache-${{ github.run_id }}-base-slice3
+      - name: Base event-log backfill slice 4 (10-min budget)
+        if: always()
+        continue-on-error: true
+        env:
+          ANKR_API_KEY: ${{ secrets.ANKR_API_KEY }}
+          INFURA_API_KEY: ${{ secrets.INFURA_API_KEY }}
+        run: |
+          if [ -f .scan-cache/base-complete ]; then echo "Base coverage already 100%"; exit 0; fi
+          set +e; python3 tools/scan_onchain.py --base-logs-only --budget-seconds 600; rc=$?; set -e
+          if [ $rc -eq 3 ]; then echo "slice ended, checkpoint kept, next slice resumes"; exit 0; fi
+          if [ $rc -eq 2 ]; then echo "::warning::no ANKR_API_KEY/INFURA_API_KEY secret; Base stays labelled fallback"; exit 0; fi
+          exit $rc
+      - name: Save Base checkpoint after slice 4
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: actions/cache/save@v4
+        with:
+          path: .scan-cache
+          key: scan-cache-${{ github.run_id }}-base-slice4
       - name: Onchain scan + reconcile (PoidhV3 contract state)
         if: always()
         env:
           ETHERSCAN_API_KEY: ${{ secrets.ETHERSCAN_API_KEY }}
           TENDERLY_ACCESS_KEY: ${{ secrets.TENDERLY_ACCESS_KEY }}
-          # Infura Core free tier: primary Base event-log source
-          # (Etherscan V2 free denies Base 8453, Tenderly free closed).
-          # If the secret is unset this is empty and Base honestly
-          # falls back to contract state, labelled in reconcile.json.
+          # Ankr Freemium primary for Base (3,000-block chunks,
+          # 10 req/s); Infura fallback. Unset = empty = honest
+          # contract-state fallback label in reconcile.json.
+          ANKR_API_KEY: ${{ secrets.ANKR_API_KEY }}
           INFURA_API_KEY: ${{ secrets.INFURA_API_KEY }}
         run: python3 tools/scan_onchain.py
       # if: always() also runs after a failure/cancel, so the Base
