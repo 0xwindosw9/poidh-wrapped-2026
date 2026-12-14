@@ -3,7 +3,7 @@
 Run: python3 tools/test_event_logs.py  (no network, no keys)"""
 import os, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-for k in ("ETHERSCAN_API_KEY", "TENDERLY_ACCESS_KEY", "INFURA_API_KEY"):
+for k in ("ETHERSCAN_API_KEY", "TENDERLY_ACCESS_KEY", "INFURA_API_KEY", "ANKR_API_KEY"):
     os.environ.pop(k, None)
 import scan_onchain as so
 def topic_addr(a): return "0x" + "0" * 24 + a[2:]
@@ -25,7 +25,7 @@ assert counts == {"BountyCreated": 1, "BountyJoined": 1, "WithdrawFromOpenBounty
 for chain in ("mainnet", "base"):
     agg2, reason = so.scan_indexer_events("/tmp", chain, 99999999)
     assert agg2 is None and "fallback" in reason, (chain, reason)
-assert "INFURA_API_KEY" in so.scan_indexer_events("/tmp", "base", 99999999)[1]
+assert "ANKR_API_KEY" in so.scan_indexer_events("/tmp", "base", 99999999)[1]
 os.environ["INFURA_API_KEY"] = ""  # empty secret (unset in Actions) = no key
 assert so.scan_indexer_events("/tmp", "base", 99999999)[0] is None
 print("mock event-log test OK:", counts, "| no-key fallback labelled for mainnet+base")
@@ -97,9 +97,10 @@ try:
     with tempfile.TemporaryDirectory() as root, contextlib.redirect_stderr(err):
         so.scan_indexer_events(root, "base", so.EVENT_LOG_START["base"] + 2_499_999)
     assert all(x == 10_000 for x in spans) and len(spans) == 251, spans[:3]
-    assert "100 chunks" in err.getvalue() and "200 chunks" in err.getvalue(), err.getvalue()
-    # shared cooldown: throttle halves 0.45 req/s -> ~4.4s spacing
-    assert any(4.3 < d <= 4.4 for d in delays), delays[:5]
+    assert "100 chunks fetched" in err.getvalue() and "200 chunks fetched" in err.getvalue(), err.getvalue()
+    assert "no split" in err.getvalue(), err.getvalue()
+    # shared cooldown: throttle halves 0.45 req/s -> ~4.4s spacing (+jitter)
+    assert any(d > 4.3 for d in delays), delays[:5]
     # parallelism proof: 4 workers must be inside fetch together
     import threading
     barrier = threading.Barrier(4)
@@ -129,9 +130,93 @@ try:
         assert "testkey123" not in str(ex)
 finally:
     so.http_post_json, so.time.sleep = real_post, real_sleep
-    for k in ("ETHERSCAN_API_KEY", "TENDERLY_ACCESS_KEY", "INFURA_API_KEY"):
+    for k in ("ETHERSCAN_API_KEY", "TENDERLY_ACCESS_KEY", "INFURA_API_KEY", "ANKR_API_KEY"):
         os.environ.pop(k, None)
 print("mock Infura Base test OK: 10k chunks (proven limit), 4 workers, "
       "global 0.45 req/s limiter (proven start), shared throttle cooldown, "
       "progress/100 chunks, throttle retry same span, checkpoint reuse, "
       "adaptive split, key redacted, Infura priority")
+
+# --- Ankr primary + interval cache + budget + AIMD + explained join ---
+real_post, real_sleep = so.http_post_json, so.time.sleep
+so.time.sleep = lambda s: None
+try:
+    os.environ.update(ANKR_API_KEY="ankrtok", INFURA_API_KEY="ik")
+    calls = []
+    def ankr_post(url, payload, timeout=60):
+        calls.append(url)
+        assert url == "https://rpc.ankr.com/base/ankrtok", url  # Ankr wins
+        p = payload["params"][0]
+        frm, to = int(p["fromBlock"], 16), int(p["toBlock"], 16)
+        assert to - frm + 1 <= 3_000, (frm, to)
+        return {"result": []}
+    so.http_post_json = ankr_post
+    with tempfile.TemporaryDirectory() as root:
+        end = so.EVENT_LOG_START["base"] + 29_999
+        agg5, label5 = so.scan_indexer_events(root, "base", end)
+        assert len(calls) == 10 and "Ankr Freemium" in label5 and "coverage 100%" in label5
+        calls.clear()  # interval reuse: nothing refetched
+        so.scan_indexer_events(root, "base", end); assert calls == []
+    # old 10k Infura cache reused under Ankr 3k partition (interval union)
+    import json as _json
+    with tempfile.TemporaryDirectory() as root:
+        os.makedirs(os.path.join(root, ".scan-cache"))
+        start = so.EVENT_LOG_START["base"]
+        with open(os.path.join(root, ".scan-cache", "base-logs.jsonl"), "w") as f:
+            f.write(_json.dumps({"from": start, "to": start + 9_999, "logs": logs}) + "\n")
+        calls.clear()
+        agg6, _ = so.scan_indexer_events(root, "base", start + 14_999)
+        assert len(calls) == 2, calls  # only 5k gap, in 3k chunks
+        assert agg6[B]["paidWei"] == 300  # cached logs counted once (dedupe)
+    # budget slice: incomplete raises, checkpoint kept, gate not passed
+    with tempfile.TemporaryDirectory() as root:
+        try:
+            so.scan_indexer_events(root, "base", so.EVENT_LOG_START["base"] + 999_999,
+                                   budget_seconds=0.0001)
+            raise AssertionError("expected IncompleteScan")
+        except so.IncompleteScan as e:
+            assert e.covered < e.total
+    # throttle never splits, even past old 8-retry limit
+    spans2 = []
+    def throttle_post(url, payload, timeout=60):
+        p = payload["params"][0]
+        spans2.append(int(p["toBlock"], 16) - int(p["fromBlock"], 16) + 1)
+        if len(spans2) <= 10: raise RuntimeError("429 too many requests")
+        return {"result": []}
+    so.http_post_json = throttle_post
+    with tempfile.TemporaryDirectory() as root:
+        so.scan_indexer_events(root, "base", so.EVENT_LOG_START["base"] + 2_999)
+        assert spans2 == [3_000] * 11, spans2
+    # AIMD: throttle halves, 200 successes recover toward ceiling
+    lim = so._RateLimiter(10.0)
+    assert abs(lim.throttle(0) - 5.0) < 1e-9
+    for _ in range(200): lim.success()
+    assert abs(1.0 / lim.interval - 6.25) < 1e-9
+    for _ in range(2000): lim.success()
+    assert abs(1.0 / lim.interval - 10.0) < 1e-9  # ceiling, never above
+    # Ankr key redaction
+    so.http_post_json = lambda *a, **k: (_ for _ in ()).throw(
+        RuntimeError("curl https://rpc.ankr.com/base/ankrtok failed"))
+    try:
+        so._ankr_chunk(so.CHAINS["base"]["contract"], 1, 2, "ankrtok")
+        raise AssertionError("expected RuntimeError")
+    except RuntimeError as ex:
+        assert "ankrtok" not in str(ex) and "<ANKR_API_KEY>" in str(ex)
+    # explained join helpers
+    d = {"bounties": [{"protocolVersion": "v3", "url": "https://poidh.xyz/base/bounty/7",
+                       "relationship": {"createdByProfile": True, "fundedByProfile": True}}],
+         "claims": [{"protocolVersion": "x", "bounty": {"protocolVersion": "v3",
+                     "url": "https://poidh.xyz/base/bounty/7"},
+                     "claimId": 3, "isAccepted": True}]}
+    it = so._api_item_sets(d)
+    assert it["created"] == {("base", 7)} and it["claims"] == {("base", 3)} and it["wins"] == {("base", 3)}
+    assert so._hidden_items({("base", 3), ("base", 4)}, it["claims"]) == [{"chain": "base", "id": 4}]
+    assert so._merge_intervals([(0, 9999), (5000, 12000)], 0, 14999) == [(0, 12000)]
+    assert so._interval_gaps([(0, 9999)], 0, 14999, 3000) == [(10000, 12999), (13000, 14999)]
+finally:
+    so.http_post_json, so.time.sleep = real_post, real_sleep
+    for k in ("ETHERSCAN_API_KEY", "TENDERLY_ACCESS_KEY", "INFURA_API_KEY", "ANKR_API_KEY"):
+        os.environ.pop(k, None)
+print("mock Ankr test OK: Ankr priority 3k/8w/10req-s, interval cache reuse, "
+      "budget IncompleteScan + gate, throttle no-split x10, AIMD recovery, "
+      "key redacted, explained-rate join helpers")

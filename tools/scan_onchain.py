@@ -333,7 +333,7 @@ def scan_arbitrum_events(root, end_block):
             ckpt.write(json.dumps({"from": b, "to": e, "logs": chunk}) + "\n"); ckpt.flush()
             logs.extend(chunk); b = e + 1
             time.sleep(0.2)
-    agg = defaultdict(lambda: {"funded": set(), "paidWei": 0, "earnedNetWei": 0})
+    agg = defaultdict(lambda: {"funded": set(), "paidWei": 0, "earnedNetWei": 0, "paidByBountyWei": defaultdict(int), "earnedByBountyWei": defaultdict(int)})
     counts = defaultdict(int)
     for log in logs:
         name = topics.get((log.get("topics") or [None])[0])
@@ -343,16 +343,16 @@ def scan_arbitrum_events(root, end_block):
         if name == "BountyCreated":
             bid = int(log["topics"][1], 16); issuer = w_addr(log["topics"][2][2:])
             amt = w_uint(ws[2])  # title,description offsets then amount
-            agg[issuer]["funded"].add(bid); agg[issuer]["paidWei"] += amt
+            agg[issuer]["funded"].add(bid); agg[issuer]["paidWei"] += amt; agg[issuer]["paidByBountyWei"][bid] += amt
         elif name == "BountyJoined":
             bid = int(log["topics"][1], 16); part = w_addr(log["topics"][2][2:])
-            agg[part]["funded"].add(bid); agg[part]["paidWei"] += w_uint(ws[0])
+            agg[part]["funded"].add(bid); agg[part]["paidWei"] += w_uint(ws[0]); agg[part]["paidByBountyWei"][bid] += w_uint(ws[0])
         elif name == "WithdrawFromOpenBounty":
             part = w_addr(log["topics"][2][2:])
-            agg[part]["paidWei"] -= w_uint(ws[0])
+            agg[part]["paidWei"] -= w_uint(ws[0]); agg[part]["paidByBountyWei"][int(log["topics"][1], 16)] -= w_uint(ws[0])
         elif name == "ClaimAccepted":
             claimer = w_addr(log["topics"][3][2:])
-            agg[claimer]["earnedNetWei"] += w_uint(ws[2])  # bountyIssuer,bountyAmount,payout
+            agg[claimer]["earnedNetWei"] += w_uint(ws[2]); agg[claimer]["earnedByBountyWei"][int(log["topics"][1], 16)] += w_uint(ws[2])  # bountyIssuer,bountyAmount,payout
     print(f"arbitrum events: {dict(counts)}", file=sys.stderr)
     return agg, dict(counts)
 
@@ -360,7 +360,7 @@ def aggregate_events(logs):
     """Funded/paid/earned per wallet from PoidhV3 event logs (all-time,
     incl. canceled/refunded — the API fundedByProfile definition)."""
     topics = {"0x" + keccak256(s.encode()).hex(): n for n, s in EVENT_SIGS.items()}
-    agg = defaultdict(lambda: {"funded": set(), "paidWei": 0, "earnedNetWei": 0})
+    agg = defaultdict(lambda: {"funded": set(), "paidWei": 0, "earnedNetWei": 0, "paidByBountyWei": defaultdict(int), "earnedByBountyWei": defaultdict(int)})
     counts = defaultdict(int)
     for log in logs:
         name = topics.get((log.get("topics") or [None])[0])
@@ -372,34 +372,27 @@ def aggregate_events(logs):
             agg[issuer]["funded"].add(bid); agg[issuer]["paidWei"] += w_uint(ws[2])
         elif name == "BountyJoined":
             bid = int(log["topics"][1], 16); part = w_addr(log["topics"][2][2:])
-            agg[part]["funded"].add(bid); agg[part]["paidWei"] += w_uint(ws[0])
+            agg[part]["funded"].add(bid); agg[part]["paidWei"] += w_uint(ws[0]); agg[part]["paidByBountyWei"][bid] += w_uint(ws[0])
         elif name == "WithdrawFromOpenBounty":
             part = w_addr(log["topics"][2][2:])
-            agg[part]["paidWei"] -= w_uint(ws[0])
+            agg[part]["paidWei"] -= w_uint(ws[0]); agg[part]["paidByBountyWei"][int(log["topics"][1], 16)] -= w_uint(ws[0])
         elif name == "ClaimAccepted":
             claimer = w_addr(log["topics"][3][2:])
-            agg[claimer]["earnedNetWei"] += w_uint(ws[2])
+            agg[claimer]["earnedNetWei"] += w_uint(ws[2]); agg[claimer]["earnedByBountyWei"][int(log["topics"][1], 16)] += w_uint(ws[2])
     return agg, dict(counts)
 
 # Base/mainnet event logs need indexer keys (free public RPCs cap
 # eth_getLogs at 10-100 blocks). Keys come ONLY from env / GitHub
 # Actions secrets, never committed or printed:
-#   INFURA_API_KEY      Infura Core free tier — PRIMARY for Base
-#                       (archive included, 3M credits/day at 255
-#                       credits/getLogs. PROVEN LIVE 2026-12-13 run #8:
-#                       block range IS capped — "range 99999 exceeds
-#                       limit of 10000" — so chunks start at exactly
-#                       10,000 blocks = ~2,963 requests for the full
-#                       29.6M-block 2026 span, checkpoint-cached)
-#   ETHERSCAN_API_KEY   Etherscan V2 (mainnet chainid=1 works free;
-#                       Base chainid=8453 is DENIED on the free tier —
-#                       "Free API access is not supported for this
-#                       chain", proven live 2026-12-13 — so for Base it
-#                       is only a last resort if the plan is ever paid)
-#   TENDERLY_ACCESS_KEY Tenderly gateway (Base fallback; free tier
-#                       closed, "Contact us" — only if ever set)
-# Without a usable key a chain stays contract-state based and
-# reconcile.json labels it as such; the denominator never changes.
+#   ANKR_API_KEY        Ankr Freemium free — PRIMARY for Base
+#                       (3,000-block getLogs cap, ~30 req/s guaranteed;
+#                       run 8 workers at 10 req/s AIMD, ~9,898 chunks
+#                       ~= 17 min cold, in 10-min budget slices)
+#   INFURA_API_KEY      Infura Core free — Base FALLBACK (10,000-block
+#                       cap proven live, safe rate only ~0.45 req/s)
+#   ETHERSCAN_API_KEY   Etherscan V2 mainnet (free tier DENIES Base)
+#   TENDERLY_ACCESS_KEY Tenderly gateway (further Base fallback)
+# Interval cache + completeness gate: see scan_indexer_events.
 EVENT_LOG_START = {"mainnet": 24136053, "base": 40218127}  # first 2026 blocks
 def _etherscan_chunk(chain_id, address, frm, to, key):
     url = ("https://api.etherscan.io/v2/api?chainid=%d&module=logs&action=getLogs"
@@ -434,207 +427,208 @@ def _infura_chunk(address, frm, to, key):
                            .replace(key, "<INFURA_API_KEY>"))
     return d["result"]
 
-class _RateLimiter:
-    """Global request pacing shared by all workers.
+def _ankr_chunk(address, frm, to, key):
+    """One eth_getLogs against Ankr Base. Token rides in URL path;
+    redact it from every error (never logs/reconcile/stderr)."""
+    key = key.strip()
+    try:
+        d = http_post_json("https://rpc.ankr.com/base/" + key,
+            {"jsonrpc": "2.0", "id": 1, "method": "eth_getLogs", "params": [{
+                "address": address, "fromBlock": hex(frm), "toBlock": hex(to)}]},
+            timeout=60)
+    except Exception as ex:
+        raise RuntimeError(str(ex).replace(key, "<ANKR_API_KEY>")[:200]) from None
+    if not isinstance(d, dict) or "result" not in d:
+        raise RuntimeError(("ankr response: " + str(d)[:300])
+                           .replace(key, "<ANKR_API_KEY>"))
+    return d["result"]
 
-    Start at the PROVEN rate, 0.45 req/s total. The credit math
-    (500 credits/s / 255 per eth_getLogs = ~1.96 req/s) was wrong
-    in practice: starting at 1.8 req/s throttled repeatedly with
-    -32005 "Too Many Requests" (2026-12-13) and only settled once
-    throttling had halved the rate down to ~0.45 req/s. Starting
-    there skips the throttle storm; 4 workers still overlap
-    request latency. acquire() sleeps under the lock so request
-    STARTS are spaced; the requests themselves run in parallel.
-    Throttling is shared: one worker hitting -32005 sets a cooldown
-    every worker waits out and permanently halves the rate (floor
-    ~0.23 req/s), instead of each worker backing off alone while
-    the others keep hammering."""
+class IncompleteScan(Exception):
+    """Budget slice ended before 100% interval coverage; checkpoint
+    on disk is valid and the next slice resumes from its gaps."""
+    def __init__(self, chain, covered, total):
+        super().__init__(f"{chain} event-log coverage {covered}/{total} blocks "
+                         f"({100*covered/max(1,total):.1f}%); budget slice ended, "
+                         "checkpoint kept, completeness gate NOT passed")
+        self.covered, self.total = covered, total
+
+def _is_throttle(msg):
+    return any(t in msg for t in ("429", "rate", "too many", "credit", "-32005"))
+
+def _merge_intervals(intervals, start, end):
+    out = []
+    for a, b in sorted((max(a, start), min(b, end)) for a, b in intervals if b >= start and a <= end):
+        if out and a <= out[-1][1] + 1: out[-1][1] = max(out[-1][1], b)
+        else: out.append([a, b])
+    return [(a, b) for a, b in out]
+
+def _interval_gaps(covered, start, end, span):
+    gaps, cur = [], start
+    for a, b in covered:
+        if cur < a:
+            x = cur
+            while x < a: gaps.append((x, min(x + span - 1, a - 1))); x += span
+        cur = max(cur, b + 1)
+    if cur <= end:
+        x = cur
+        while x <= end: gaps.append((x, min(x + span - 1, end))); x += span
+    return gaps
+
+def _dedupe_logs(logs):
+    seen, out = set(), []
+    for log in logs:
+        k = (log.get("transactionHash"), str(log.get("logIndex")))
+        if k in seen and k[0] is not None: continue
+        seen.add(k); out.append(log)
+    return out
+
+class _RateLimiter:
+    """Global pacing + AIMD. Starts at provider ceiling rate; throttle
+    halves rate + shared cooldown (2/4/8/16/30s + jitter, caller picks
+    wait); 200 consecutive successes raise rate x1.25 toward ceiling,
+    so one early throttle never locks the whole run at the floor."""
     def __init__(self, rate):
-        self.interval = 1.0 / rate
-        self.lock = threading.Lock()
-        self.next_start = 0.0
-        self.cooldown_until = 0.0
+        self.ceiling_interval = 1.0 / rate
+        self.interval = self.ceiling_interval
+        self.max_interval = self.ceiling_interval * 32
+        self.lock = threading.Lock(); self.next_start = 0.0
+        self.cooldown_until = 0.0; self.success_streak = 0
     def acquire(self):
         with self.lock:
-            now = time.monotonic()
-            wait = max(self.next_start, self.cooldown_until) - now
-            if wait > 0:
-                time.sleep(wait)
+            wait = max(self.next_start, self.cooldown_until) - time.monotonic()
+            if wait > 0: time.sleep(wait)
             self.next_start = time.monotonic() + self.interval
+    def success(self):
+        with self.lock:
+            self.success_streak += 1
+            if self.success_streak >= 200:
+                self.success_streak = 0
+                self.interval = max(self.ceiling_interval, self.interval / 1.25)
+            return 1.0 / self.interval
     def throttle(self, wait):
         with self.lock:
-            self.cooldown_until = max(self.cooldown_until,
-                                      time.monotonic() + wait)
-            # Halve from the 0.45 req/s start (interval ~2.22s) to a
-            # ~0.23 req/s floor; the old 2.2s cap assumed a 1.8 start.
-            self.interval = min(self.interval * 2, 4.4)
+            self.success_streak = 0
+            self.cooldown_until = max(self.cooldown_until, time.monotonic() + wait)
+            self.interval = min(self.interval * 2, self.max_interval)
             return 1.0 / self.interval
 
-def scan_indexer_events(root, chain, end_block):
-    """Adaptive-chunk, checkpoint-cached event scan via indexer keys.
-    Returns (agg, source_label) or (None, reason) when no key is set.
-    Checkpoint chunks in .scan-cache/<chain>-logs.jsonl are provider-
-    agnostic (raw logs keyed by exact from/to range), so switching
-    provider reuses whatever ranges already landed; ranges cached at
-    a different span simply miss and are refetched — the sequential
-    partition never overlaps, so logs are never double-counted."""
+def scan_indexer_events(root, chain, end_block, budget_seconds=None):
+    """Interval-cached event scan via indexer keys.
+
+    Checkpoint records are raw logs per fetched range, provider-
+    agnostic. Coverage is the UNION of cached intervals clipped to
+    [EVENT_LOG_START, end_block]; only gaps are fetched, at the
+    current provider's span — so 6,250/10,000-block Infura chunks
+    stay usable under Ankr's 3,000 and vice versa. Logs dedupe by
+    (transactionHash, logIndex). COMPLETENESS GATE: aggregate is
+    returned only at 100% coverage; a budget slice that ends early
+    raises IncompleteScan and the caller must label fallback.
+    Returns (agg, source_label) or (None, reason) when no key."""
     address = CHAINS[chain]["contract"]
-    # provider: (fetch, initial span, result cap, sleep, label)
+    deadline = time.monotonic() + budget_seconds if budget_seconds else None
     if chain == "mainnet":
-        key = os.environ.get("ETHERSCAN_API_KEY")
+        key = (os.environ.get("ETHERSCAN_API_KEY") or "").strip()
         if not key: return None, "no ETHERSCAN_API_KEY; contract-state fallback"
         fetch = lambda a, b: _etherscan_chunk(1, address, a, b, key)
-        span, cap, delay, label = 500_000, 1_000, 0.25, "Etherscan V2 indexer key"
-        workers, rate = 1, None
+        span, cap, label = 500_000, 1_000, "Etherscan V2 indexer key"
+        workers, rate = 1, 4.0
     elif chain == "base":
-        ikey = os.environ.get("INFURA_API_KEY")
-        tkey = os.environ.get("TENDERLY_ACCESS_KEY")
-        ekey = os.environ.get("ETHERSCAN_API_KEY")
-        if ikey:
+        akey = (os.environ.get("ANKR_API_KEY") or "").strip()
+        ikey = (os.environ.get("INFURA_API_KEY") or "").strip()
+        tkey = (os.environ.get("TENDERLY_ACCESS_KEY") or "").strip()
+        ekey = (os.environ.get("ETHERSCAN_API_KEY") or "").strip()
+        if akey:
+            # Ankr Freemium (research 2026-12-14): 3,000-block getLogs
+            # cap, ~30 req/s guaranteed, archive incl. Run at 10 req/s
+            # (1/3 of guarantee), 8 workers: ~9,898 chunks ~= 17 min.
+            fetch = lambda a, b: _ankr_chunk(address, a, b, akey)
+            span, cap, label = 3_000, 200_000, "Ankr Freemium"
+            workers, rate = 8, 10.0
+        elif ikey:
             fetch = lambda a, b: _infura_chunk(address, a, b, ikey)
-            # Span starts AT the proven 10,000-block range limit
-            # (run #8: larger spans were rejected and halved down to
-            # 6,250, wasting ~40% extra requests). 4 workers overlap
-            # request latency behind ONE global limiter starting at
-            # the proven 0.45 req/s total — 1.8 req/s throttled
-            # repeatedly (-32005) until halving reached ~0.45, so
-            # start there. Throttle retries the SAME span after a
-            # shared cooldown and halves the global rate — never
-            # halves the span, which would multiply requests while
-            # rate-limited.
-            span, cap, delay, label = 10_000, 10_000, 0.25, "Infura free tier"
+            span, cap, label = 10_000, 10_000, "Infura free tier"
             workers, rate = 4, 0.45
         elif tkey:
             fetch = lambda a, b: _tenderly_chunk(address, a, b, tkey)
-            span, cap, delay, label = 500_000, 1_000, 0.25, "Tenderly gateway key"
-            workers, rate = 1, None
+            span, cap, label = 500_000, 1_000, "Tenderly gateway key"
+            workers, rate = 1, 4.0
         elif ekey:
             fetch = lambda a, b: _etherscan_chunk(8453, address, a, b, ekey)
-            span, cap, delay, label = 500_000, 1_000, 0.25, "Etherscan V2 indexer key"
-            workers, rate = 1, None
+            span, cap, label = 500_000, 1_000, "Etherscan V2 indexer key"
+            workers, rate = 1, 4.0
         else:
-            return None, ("no INFURA_API_KEY (nor Tenderly/Etherscan key); "
+            return None, ("no ANKR_API_KEY (nor Infura/Tenderly/Etherscan key); "
                           "contract-state fallback")
     else:
         return None, "unsupported chain"
     cache_dir = os.path.join(root, ".scan-cache"); os.makedirs(cache_dir, exist_ok=True)
     cache_path = os.path.join(cache_dir, chain + "-logs.jsonl")
-    done, logs = {}, []
+    start_b, total_blocks = EVENT_LOG_START[chain], end_block - EVENT_LOG_START[chain] + 1
+    records = []
     if os.path.exists(cache_path):
         for line in open(cache_path):
             try:
-                rec = json.loads(line); done[(rec["from"], rec["to"])] = rec["logs"]
+                rec = json.loads(line); records.append((rec["from"], rec["to"], rec["logs"]))
             except Exception: pass
-    if workers > 1:
-        return _scan_ranges_parallel(chain, fetch, span, cap, workers, rate,
-                                     done, cache_path, end_block, label)
-    b = EVENT_LOG_START[chain]
-    start_b, chunks, rate_retries = b, 0, 0
-    with open(cache_path, "a") as ckpt:
-        while b <= end_block:
-            e = min(b + span - 1, end_block)
-            if (b, e) in done:
-                logs.extend(done[(b, e)]); b = e + 1; chunks += 1
-                if chunks % 100 == 0:
-                    print(f"{chain} logs: {chunks} chunks, block {b}/"
-                          f"{end_block} ({100 * (b - start_b) / max(1, end_block - start_b + 1):.1f}%), "
-                          f"{len(logs)} logs", file=sys.stderr, flush=True)
-                continue
-            try:
-                chunk = fetch(b, e)
-                # Provider getLogs caps results (Etherscan: 1,000;
-                # Infura: 10,000) without an error; a full page may
-                # be truncated, so split and refetch rather than
-                # checkpoint incomplete logs.
-                if len(chunk) >= cap and span > 1_000:
-                    span //= 2
-                    print(f"{chain} logs: {len(chunk)} results may be "
-                          f"truncated, span->{span}", file=sys.stderr)
-                    continue
-            except Exception as ex:
-                msg = str(ex).lower()
-                # Proven range limit in the error itself: jump
-                # straight to it instead of halving past it.
-                m = re.search(r"exceeds limit of (\d+)", msg)
-                if m and span > int(m.group(1)):
-                    span = int(m.group(1))
-                    print(f"{chain} logs: range limit {span}, span->{span}",
-                          file=sys.stderr)
-                    continue
-                # Throttling is not a range problem: retry the same
-                # span after backoff and slow down permanently.
-                if ("429" in msg or "rate" in msg or "too many" in msg
-                        or "credit" in msg) and rate_retries < 8:
-                    rate_retries += 1
-                    delay = min(delay * 2, 2.0)
-                    wait = min(2 ** rate_retries, 30)
-                    print(f"{chain} logs: throttled ({ex}), retry "
-                          f"{rate_retries} in {wait}s, delay->{delay}s",
-                          file=sys.stderr, flush=True)
-                    time.sleep(wait); continue
-                if span > 1_000:
-                    span //= 2
-                    print(f"{chain} logs: chunk failed ({ex}), span->{span}", file=sys.stderr)
-                    continue
-                raise
-            rate_retries = 0
-            ckpt.write(json.dumps({"from": b, "to": e, "logs": chunk}) + "\n"); ckpt.flush()
-            logs.extend(chunk); b = e + 1; chunks += 1
-            if chunks % 100 == 0:
-                print(f"{chain} logs: {chunks} chunks, block {b}/"
-                      f"{end_block} ({100 * (b - start_b) / max(1, end_block - start_b + 1):.1f}%), "
-                      f"{len(logs)} logs", file=sys.stderr, flush=True)
-            time.sleep(delay)  # free-tier pacing (Infura starts 0.25s)
+    covered = _merge_intervals([(a, b) for a, b, _ in records], start_b, end_block)
+    def _blk(log):
+        v = log.get("blockNumber")
+        try: return int(v, 16) if isinstance(v, str) else int(v)
+        except Exception: return start_b
+    cached_logs = [log for a, b, ls in records if b >= start_b and a <= end_block
+                   for log in ls if start_b <= _blk(log) <= end_block]
+    gaps = _interval_gaps(covered, start_b, end_block, span)
+    cov_blocks = sum(b - a + 1 for a, b in covered)
+    print(f"{chain} logs: coverage {cov_blocks}/{total_blocks} blocks "
+          f"({100*cov_blocks/max(1,total_blocks):.1f}%), {len(gaps)} gap chunks "
+          f"via {label}", file=sys.stderr, flush=True)
+    fetched = _scan_ranges_parallel(chain, fetch, cap, workers, rate, gaps,
+                                    cache_path, label, deadline,
+                                    cov_blocks, total_blocks)
+    logs = _dedupe_logs(cached_logs + fetched)
+    # Gate re-checked from disk: only claim event logs at 100%.
+    records2 = []
+    for line in open(cache_path):
+        try:
+            rec = json.loads(line); records2.append((rec["from"], rec["to"]))
+        except Exception: pass
+    cov2 = sum(b - a + 1 for a, b in _merge_intervals(records2, start_b, end_block))
+    if cov2 < total_blocks:
+        raise IncompleteScan(chain, cov2, total_blocks)
     agg, counts = aggregate_events(logs)
-    return agg, f"event logs via {label}, counts={counts}"
+    return agg, (f"event logs via {label}, coverage 100% "
+                 f"({total_blocks} blocks), counts={counts}")
 
-
-
-def _scan_ranges_parallel(chain, fetch, span, cap, workers, rate,
-                          done, cache_path, end_block, label):
-    """Parallel fixed-span partition scan (Infura Base).
-
-    Ranges partition [EVENT_LOG_START, end_block] at `span` with no
-    overlap, so checkpoint reuse from sequential runs at the same
-    span hits exactly and logs are never double-counted. Checkpoint
-    appends, the log list, and progress counters are lock-guarded;
-    every fetch passes the shared _RateLimiter. A chunk that errors
-    non-throttle (or returns a full, possibly truncated page) splits
-    and refetches its halves in the same worker; throttle retries
-    the same range after the shared cooldown."""
-    start_b = EVENT_LOG_START[chain]
-    ranges = []
-    b = start_b
-    while b <= end_block:
-        e = min(b + span - 1, end_block)
-        ranges.append((b, e)); b = e + 1
-    total = len(ranges)
-    logs, state = [], {"chunks": 0}
-    lock = threading.Lock()
-    limiter = _RateLimiter(rate)
+def _scan_ranges_parallel(chain, fetch, cap, workers, rate, ranges,
+                          cache_path, label, deadline, cov_blocks, total_blocks):
+    """Fetch gap ranges in parallel behind one AIMD limiter.
+    Throttle NEVER splits a chunk: shared cooldown 2/4/8/16/30s +
+    jitter, retry same range, up to 30 times then fail honestly.
+    Split only on proven range-limit errors or full-page truncation.
+    Budget: workers stop taking new ranges past deadline; in-flight
+    ranges finish and checkpoint, then IncompleteScan is raised."""
+    total = len(ranges); logs = []; state = {"chunks": 0, "blocks": 0}
+    lock = threading.Lock(); limiter = _RateLimiter(rate)
     ckpt = open(cache_path, "a")
-    def record(frm, to, chunk, write):
+    def record(frm, to, chunk):
         with lock:
-            if write:
-                ckpt.write(json.dumps({"from": frm, "to": to,
-                                       "logs": chunk}) + "\n")
-                ckpt.flush()
-            logs.extend(chunk)
-            state["chunks"] += 1
+            ckpt.write(json.dumps({"from": frm, "to": to, "logs": chunk}) + "\n")
+            ckpt.flush(); logs.extend(chunk)
+            state["chunks"] += 1; state["blocks"] += to - frm + 1
             if state["chunks"] % 100 == 0 or state["chunks"] == total:
-                print(f"{chain} logs: {state['chunks']} chunks, "
-                      f"{100 * state['chunks'] / max(1, total):.1f}% of "
-                      f"{total}, {len(logs)} logs",
+                cov = cov_blocks + state["blocks"]
+                print(f"{chain} logs: {state['chunks']} chunks fetched, "
+                      f"coverage {100*cov/max(1,total_blocks):.1f}% of "
+                      f"{total_blocks} blocks, {len(logs)} new logs",
                       file=sys.stderr, flush=True)
     def split(frm, to, new_span):
         out, b = [], frm
         while b <= to:
-            e = min(b + new_span - 1, to)
-            out.append((b, e)); b = e + 1
+            e = min(b + new_span - 1, to); out.append((b, e)); b = e + 1
         return out
     def work(frm, to):
-        if (frm, to) in done:
-            record(frm, to, done[(frm, to)], write=False); return
+        if deadline and time.monotonic() > deadline:
+            raise IncompleteScan(chain, cov_blocks + state["blocks"], total_blocks)
         rate_retries = 0
         while True:
             limiter.acquire()
@@ -642,45 +636,77 @@ def _scan_ranges_parallel(chain, fetch, span, cap, workers, rate,
                 chunk = fetch(frm, to)
             except Exception as ex:
                 msg = str(ex).lower()
-                m = re.search(r"exceeds limit of (\d+)", msg)
-                if m and to - frm + 1 > int(m.group(1)):
-                    print(f"{chain} logs: range limit {m.group(1)}, "
-                          f"splitting {frm}-{to}", file=sys.stderr, flush=True)
+                m = re.search(r"(?:exceeds limit of|maximum.*?is|limit of) (\d+)", msg)
+                if m and to - frm + 1 > int(m.group(1)) and not _is_throttle(msg):
+                    print(f"{chain} logs: range limit {m.group(1)}, splitting {frm}-{to}",
+                          file=sys.stderr, flush=True)
                     for a, e in split(frm, to, int(m.group(1))): work(a, e)
                     return
-                if ("429" in msg or "rate" in msg or "too many" in msg
-                        or "credit" in msg or "-32005" in msg) \
-                        and rate_retries < 8:
+                if _is_throttle(msg):
                     rate_retries += 1
-                    wait = min(2 ** rate_retries, 30)
+                    if rate_retries > 30:
+                        raise RuntimeError(f"{chain} logs: throttled 30x on "
+                                           f"{frm}-{to}, failing honestly: {ex}")
+                    wait = min(2 ** min(rate_retries, 5), 30) + random.uniform(0, 1)
                     new_rate = limiter.throttle(wait)
-                    print(f"{chain} logs: throttled ({ex}), shared "
-                          f"cooldown {wait}s, rate->{new_rate:.2f} req/s",
+                    print(f"{chain} logs: throttled ({ex}), shared cooldown "
+                          f"{wait:.1f}s, rate->{new_rate:.2f} req/s, retry "
+                          f"{rate_retries}/30 same range (no split)",
                           file=sys.stderr, flush=True)
                     continue
                 if to - frm + 1 > 1_000:
-                    print(f"{chain} logs: chunk failed ({ex}), "
-                          f"splitting {frm}-{to}", file=sys.stderr, flush=True)
+                    print(f"{chain} logs: chunk failed ({ex}), splitting {frm}-{to}",
+                          file=sys.stderr, flush=True)
                     for a, e in split(frm, to, (to - frm + 1) // 2): work(a, e)
                     return
                 raise
             if len(chunk) >= cap and to - frm + 1 > 1_000:
-                print(f"{chain} logs: {len(chunk)} results may be "
-                      f"truncated, splitting {frm}-{to}",
-                      file=sys.stderr, flush=True)
+                print(f"{chain} logs: {len(chunk)} results may be truncated, "
+                      f"splitting {frm}-{to}", file=sys.stderr, flush=True)
                 for a, e in split(frm, to, (to - frm + 1) // 2): work(a, e)
                 return
-            record(frm, to, chunk, write=True)
-            return
+            limiter.success(); record(frm, to, chunk); return
+    incomplete = None
     try:
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
             futures = [ex.submit(work, a, e) for a, e in ranges]
             for f in concurrent.futures.as_completed(futures):
-                f.result()  # first hard failure propagates; ckpt kept
+                try: f.result()
+                except IncompleteScan as e: incomplete = e
     finally:
         ckpt.close()
-    agg, counts = aggregate_events(logs)
-    return agg, f"event logs via {label}, counts={counts}"
+    if incomplete: raise incomplete
+    return logs
+
+def _api_item_sets(d):
+    """Per-item ID sets from poidh.xyz account arrays (v3 only), for
+    the explained-rate join: state items minus API items = hidden
+    candidates, proven per item instead of inferred from totals."""
+    def parse(obj):
+        b = obj.get("bounty") or obj
+        url = b.get("url") or b.get("dataUrl") or obj.get("url") or ""
+        m = re.search(r"(mainnet|arbitrum|base)/bounty/(\d+)", url)
+        chain = m.group(1) if m else (obj.get("chain") or b.get("chain"))
+        bid = int(m.group(2)) if m else (b.get("bountyId") or b.get("id"))
+        return chain, bid
+    out = {"created": set(), "funded": set(), "claims": set(), "wins": set()}
+    for b in d.get("bounties") or []:
+        if b.get("protocolVersion") != "v3": continue
+        chain, bid = parse(b)
+        if chain is None or bid is None: continue
+        rel = b.get("relationship") or {}
+        if rel.get("createdByProfile"): out["created"].add((chain, int(bid)))
+        if rel.get("fundedByProfile"): out["funded"].add((chain, int(bid)))
+    for c in d.get("claims") or []:
+        if (c.get("bounty") or {}).get("protocolVersion") != "v3": continue
+        chain, _ = parse(c)
+        if chain is None or c.get("claimId") is None: continue
+        out["claims"].add((chain, int(c["claimId"])))
+        if c.get("isAccepted"): out["wins"].add((chain, int(c["claimId"])))
+    return out
+
+def _hidden_items(state_set, api_set):
+    return [{"chain": c, "id": i} for c, i in sorted(state_set - api_set)]
 
 def scan_chain(name, cfg):
     ch = Chain(name, cfg)
@@ -741,7 +767,10 @@ def main():
                                    "paidWei": 0, "fundedNonArb": set(),
                                    "paidNonArbWei": 0, "earnedNetNonArbWei": 0,
                                    "fundedByChain": defaultdict(set), "paidByChainWei": defaultdict(int),
-                                   "earnedNetByChainWei": defaultdict(int)})
+                                   "earnedNetByChainWei": defaultdict(int),
+                                   "createdItems": set(), "claimItems": set(),
+                                   "winItems": set(), "winPayoutWei": {},
+                                   "paidByItemWei": defaultdict(int)})
     totals = {"postedBounties": 0, "postedClaims": 0, "sentinelClaims": 0,
               "bountiesCreated2026OnchainInclCanceledModerated": 0,
               "claimsOn2026BountiesOnchainInclCanceledModerated": 0, "acceptedClaims": 0,
@@ -761,6 +790,7 @@ def main():
             in2026 = Y2026[0] <= b["createdAt"] < Y2026[1]
             if in2026: totals["bountiesCreated2026OnchainInclCanceledModerated"] += 1
             w = wallets[b["issuer"]]; w["created"] += 1
+            w["createdItems"].add((name, bid))
             parts = s["participants"].get(bid, [])
             for addr, amt in parts:
                 if addr == ZERO: continue
@@ -768,6 +798,7 @@ def main():
                 wallets[addr]["paidWei"] += amt
                 wallets[addr]["fundedByChain"][name].add(bid)
                 wallets[addr]["paidByChainWei"][name] += amt
+                wallets[addr]["paidByItemWei"][(name, bid)] += amt
                 if name != "arbitrum":
                     wallets[addr]["fundedNonArb"].add((name, bid))
                     wallets[addr]["paidNonArbWei"] += amt
@@ -796,6 +827,7 @@ def main():
             if b and Y2026[0] <= b["createdAt"] < Y2026[1]:
                 totals["claimsOn2026BountiesOnchainInclCanceledModerated"] += 1
             w = wallets[c_["issuer"]]; w["claims"] += 1
+            w["claimItems"].add((name, cid))
             if c_["accepted"]:
                 totals["acceptedClaims"] += 1; w["wins"] += 1
                 chk2 = checks["acceptedMatchesBounty"]; chk2["total"] += 1
@@ -812,6 +844,7 @@ def main():
                     totals["potWeiAccepted"] += pot; totals["payoutWei"] += payout
                     totals["feeWei"] += fee
                     w["earnedGrossWei"] += pot; w["earnedNetWei"] += payout
+                    w["winItems"].add((name, cid)); w["winPayoutWei"][(name, cid)] = payout
                     if name != "arbitrum": w["earnedNetNonArbWei"] += payout
     # vs population.json (API scan) discrepancies, honestly labelled
     pop = None
@@ -935,6 +968,8 @@ def main():
     for chain in ("mainnet", "base"):
         try:
             agg, info = scan_indexer_events(root, chain, scans[chain]["block"])
+        except IncompleteScan as e:
+            agg, info = None, f"{e}; contract-state fallback (completeness gate)"
         except Exception as e:
             agg, info = None, f"indexer scan failed ({str(e)[:120]}); contract-state fallback"
         if agg is not None:
@@ -944,7 +979,8 @@ def main():
             event_sources[chain] = info
         print(f"{chain} funded/paid/earned source: {event_sources[chain]}", file=sys.stderr)
     match = {f: 0 for f in fields}; field_totals = {f: 0 for f in fields}
-    diffs = []; compared = 0; compared_fields = 0
+    diffs = []; compared = 0; compared_fields = 0; explained_diffs = 0
+    hidden_by_wallet = {}
     for addr, w in ranked:
         d = accts.get(addr)
         if not d: continue
@@ -961,6 +997,22 @@ def main():
                 paid_wei += w["paidByChainWei"].get(chain, 0)
                 earned_wei += w["earnedNetByChainWei"].get(chain, 0)
         funded, paid, earned_net = len(funded_set), paid_wei / 1e18, earned_wei / 1e18
+        # explained-rate join: per-item state-vs-API set differences
+        api_it = _api_item_sets(d)
+        paid_by_item = {}
+        for chain in CHAINS:
+            ev = (event_chains.get(chain) or {}).get(addr)
+            if chain in event_chains and ev:
+                for bid, amt in (ev.get("paidByBountyWei") or {}).items():
+                    paid_by_item[(chain, bid)] = amt
+            else:
+                for (ch2, bid), amt in w["paidByItemWei"].items():
+                    if ch2 == chain: paid_by_item[(ch2, bid)] = amt
+        hidden = {"bountiesCreated": _hidden_items(w["createdItems"], api_it["created"]),
+                  "bountiesFunded": _hidden_items(funded_set, api_it["funded"]),
+                  "claimsSubmitted": _hidden_items(w["claimItems"], api_it["claims"]),
+                  "claimsWon": _hidden_items(w["winItems"], api_it["wins"])}
+        if any(hidden.values()): hidden_by_wallet[addr] = hidden
         chain_vals = {"bountiesCreated": w["created"],
                       "bountiesFunded": funded,
                       "claimsSubmitted": w["claims"], "claimsWon": w["wins"],
@@ -976,25 +1028,41 @@ def main():
             ok = abs(cv - av) < 1e-9 if isinstance(cv, float) else cv == av
             if ok: match[f] += 1
             else:
+                # Explained only when hidden items PROVE the gap:
+                # count fields by item count, ETH fields by summed
+                # per-item amounts. Anything else stays unexplained.
+                items, explained = [], False
+                if f in hidden:
+                    items = hidden[f]
+                    explained = cv > av and len(items) == cv - av
+                elif f == "ethPaid":
+                    items = hidden["bountiesFunded"]
+                    amt = sum(paid_by_item.get((i["chain"], i["id"]), 0)
+                              for i in items) / 1e18
+                    explained = cv > av and abs((cv - av) - amt) < 1e-9
+                elif f == "ethEarnedNet":
+                    items = hidden["claimsWon"]
+                    amt = sum(w["winPayoutWei"].get((i["chain"], i["id"]), 0)
+                              for i in items) / 1e18
+                    explained = cv > av and abs((cv - av) - amt) < 1e-9
+                if explained: explained_diffs += 1
                 diffs.append({"address": addr, "field": f, "contractState": cv,
                               "poidhXyzV3": av, "exampleClaimTx": example_tx,
+                              "explained": explained, "hiddenItems": items,
                               "classification": "api-v3-list-includes-items-state-does-not-attribute"
                               if (isinstance(av, (int, float)) and av > cv)
                               else "state-includes-moderated-hidden-or-canceled-items-api-hides"})
     total_fields = compared_fields
     matched = sum(match.values())
     if "base" in event_chains:
-        base_note = ("Base funded/paid/earned also from event logs "
-                     f"({event_sources['base']}; Etherscan V2 free tier denies "
-                     "Base chain 8453, so Base logs come via Infura free tier "
-                     "eth_getLogs in 10k-block chunks, the proven "
-                     "Infura free-tier range limit). ")
+        base_note = (f"Base funded/paid/earned also from event logs "
+                     f"({event_sources['base']}). ")
     else:
-        base_note = (f"Base: {event_sources['base']} — Etherscan V2 free tier "
-                     "denies Base chain 8453 ('Free API access is not supported "
-                     "for this chain') and free public RPCs cap eth_getLogs at "
-                     "10-100 blocks; set the INFURA_API_KEY secret (Infura Core "
-                     "free) to scan Base event logs. State participants lose "
+        base_note = (f"Base: {event_sources['base']} — set the ANKR_API_KEY "
+                     "secret (Ankr Freemium free, 3,000-block chunks at "
+                     "10 req/s) or INFURA_API_KEY fallback to scan Base "
+                     "event logs; partial coverage is never published as "
+                     "complete (completeness gate). State participants lose "
                      "canceled/refunded history, hence remaining funded/paid "
                      "differences. ")
     reconcile = {
@@ -1004,6 +1072,10 @@ def main():
         "fieldsMatched": matched, "fieldsTotal": total_fields,
         "matchPct": round(100 * matched / total_fields, 1) if total_fields else None,
         "matchByField": {f: {"matched": match[f], "of": field_totals[f]} for f in fields},
+        "fieldsExplained": matched + explained_diffs,
+        "explainedPct": round(100 * (matched + explained_diffs) / total_fields, 1) if total_fields else None,
+        "unexplainedDifferences": len(diffs) - explained_diffs,
+        "hiddenItemsByWallet": hidden_by_wallet,
         "arbitrumEventCounts": arb_event_counts, "fundedPaidEarnedSources": event_sources,
         "note": "Like-for-like v3-only: contract state vs poidh.xyz account arrays filtered "
                 "to protocolVersion=v3 (API summary/totals are all-time incl. pre-v3, so they "
@@ -1015,7 +1087,10 @@ def main():
                 "kept honest, not trimmed to match. Denominator: comparable fields only "
                 f"({total_fields} of {6 * compared} possible; fields whose API value could "
                 "not be fetched are excluded from numerator and denominator, never counted "
-                "as matches). Every difference is published and classified. "
+                "as matches). Every difference is published and classified; "
+                "explainedPct counts exact matches plus differences proven "
+                "per item by the state-vs-API ID join (hiddenItems), never "
+                "by trimming the definition. "
                 "App wrap numbers use the live API so they match poidh.xyz exactly, right "
                 "now — no waiting for tomorrow's snapshot.",
         "differences": diffs,
@@ -1027,5 +1102,28 @@ def main():
                       "matchByField": reconcile["matchByField"]}, indent=1))
 
 
+def _cli():
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--base-logs-only", action="store_true",
+                    help="only backfill Base event-log checkpoint, then exit")
+    ap.add_argument("--budget-seconds", type=float, default=None,
+                    help="stop taking new chunks after N seconds (checkpoint slice)")
+    ap.add_argument("--end-block", type=int, default=None)
+    a = ap.parse_args()
+    if not a.base_logs_only:
+        main(); return
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    end = a.end_block or int(Chain("base", CHAINS["base"]).rpc("eth_blockNumber", []), 16)
+    try:
+        agg, info = scan_indexer_events(root, "base", end,
+                                        budget_seconds=a.budget_seconds)
+    except IncompleteScan as e:
+        print(str(e), file=sys.stderr); sys.exit(3)  # slice done, resume next
+    if agg is None:
+        print(info, file=sys.stderr); sys.exit(2)  # no key: honest stop
+    print(info, file=sys.stderr)
+    open(os.path.join(root, ".scan-cache", "base-complete"), "w").write(str(end))
+
 if __name__ == "__main__":
-    main()
+    _cli()
