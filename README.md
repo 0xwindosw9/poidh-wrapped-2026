@@ -83,7 +83,7 @@ blocks and refuse archive ranges (Arbitrum spans ~120M blocks in 2026);
 contract state is the same truth the logs wrote, readable in full.
 A GitHub Action refreshes both scans daily alongside the population scan.
 
-**Proof, latest complete run (snapshot 2026-12-13 UTC; numbers below are that snapshot — the daily bot refreshes the JSON, which is authoritative):**
+**Proof, latest complete run (snapshot 2026-12-14 UTC; numbers below are that snapshot — the daily bot refreshes the JSON, which is authoritative):**
 [`onchain.json`](onchain.json) · [`reconcile.json`](reconcile.json)
 
 - Posted to v3, all-time: **836 bounties / 6,514 claims**;
@@ -95,11 +95,11 @@ A GitHub Action refreshes both scans daily alongside the population scan.
   (not retained after resolution), so the vote rule cannot be re-verified
   from contract state.
 - Reconcile: the 50 most active wallets, contract state vs poidh.xyz
-  (like-for-like, v3 only) — **274/300 fields match exactly
-  (91.3%)**, full denominator, no fields excluded. All 26 differences
-  are published and classified in `reconcile.json`; **276/300
-  (92.0%) explained**, 24 unexplained. Created/won/paid/earned match
-  49/50 each; funded 47/50; claimsSubmitted 31/50 (moderated claims
+  (like-for-like, v3 only) — **276/300 fields match exactly
+  (92.0%)**, full denominator, no fields excluded. All 24 differences
+  are published and classified in `reconcile.json`; **300/300
+  (100%) explained**, 0 unexplained. Created/funded/won/paid/earned
+  match 49/50 each; claimsSubmitted 31/50 (moderated claims
   state keeps, API hides — kept honest, never trimmed).
   Funded/paid/earned come from event logs on all three chains
   (all-time incl. canceled/refunded): Arbitrum via official RPC,
