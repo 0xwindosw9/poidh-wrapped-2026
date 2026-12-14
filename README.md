@@ -86,35 +86,30 @@ A GitHub Action refreshes both scans daily alongside the population scan.
 **Proof, latest complete run (snapshot 2026-12-13 UTC; numbers below are that snapshot — the daily bot refreshes the JSON, which is authoritative):**
 [`onchain.json`](onchain.json) · [`reconcile.json`](reconcile.json)
 
-- Posted to v3, all-time: **830 bounties / 6,480 claims**;
+- Posted to v3, all-time: **836 bounties / 6,514 claims**;
   `everyIdAccounted: true`, failures: none.
-- Checks: claim→bounty joins **6,480/6,480** · accepted-claim consistency
-  **516/516** · payout+fee=pot **516/516** · participants-sum=pot **89/89**.
+- Checks: claim→bounty joins **6,514/6,514** · accepted-claim consistency
+  **520/520** · payout+fee=pot **520/520** · participants-sum=pot **89/89**.
   Vote majority-of-cast is **0/0, honestly not claimed**: the
   `bountyVotingTracker` state reads all-zero for every bounty at snapshot
   (not retained after resolution), so the vote rule cannot be re-verified
   from contract state.
 - Reconcile: the 50 most active wallets, contract state vs poidh.xyz
-  (like-for-like, v3 only) — **225/300 fields match exactly
-  (75.0%)**, full denominator, no fields excluded. All 75 differences
-  are published and classified in `reconcile.json`. Created/won match
-  49/50 each; claimsSubmitted 31/50 (moderated claims state keeps,
-  API hides — kept honest); ethEarnedNet 38/50.
-  Funded/paid (29/50 each): Arbitrum comes from event logs
-  (all-time incl. canceled, matching the API; official Arbitrum
-  RPC serves 5M-block log ranges without a key) and mainnet from
-  Etherscan V2 event logs via indexer key. Base stays
-  contract-state fallback, honestly labelled in
-  `reconcile.json`: Etherscan V2's free tier does not cover Base
-  (chain 8453), and the Infura free-tier Base log scan was
-  throttled ("Too Many Requests", -32005) in the latest run, so
-  that chain fell back rather than publishing partial logs.
-  State participants lose canceled/refunded history, hence the
-  remaining funded/paid gap.
-- Counted 2026 view (population snapshot, same day): **633 live bounties /
-  5,909 claims / 1,432 wallets (1,348 claimants + issuers who never claimed)** — non-canceled, as poidh displays it.
-  Posted-vs-counted both labelled; the gap is canceled (196 bounties,
-  250 claims) + moderated/hidden items, not missing data.
+  (like-for-like, v3 only) — **274/300 fields match exactly
+  (91.3%)**, full denominator, no fields excluded. All 26 differences
+  are published and classified in `reconcile.json`; **276/300
+  (92.0%) explained**, 24 unexplained. Created/won/paid/earned match
+  49/50 each; funded 47/50; claimsSubmitted 31/50 (moderated claims
+  state keeps, API hides — kept honest, never trimmed).
+  Funded/paid/earned come from event logs on all three chains
+  (all-time incl. canceled/refunded): Arbitrum via official RPC,
+  mainnet via Etherscan V2, Base via Ankr Freemium at 100%
+  interval coverage (completeness-gated; partial coverage would
+  stay labelled contract-state fallback).
+- Counted 2026 view (population snapshot, same day): **631 live bounties /
+  5,940 claims / 1,433 wallets (1,350 claimants + issuers who never claimed)** — non-canceled, as poidh displays it.
+  Posted-vs-counted both labelled; the gap is canceled (198 bounties,
+  251 claims) + moderated/hidden items, not missing data.
 
 Honest limits: contract state is v3-only and includes canceled/moderated
 items, so it will differ from poidh.xyz where pre-v3 history or moderation
@@ -129,7 +124,7 @@ Farcaster mini-app and we don't claim otherwise.
 
 ## Archetype distribution (snapshot 2026-12-13 UTC)
 
-Across the 1,417 ranked wallets in the earlier 2026-12-13 `population.csv` snapshot (population has since grown to 1,432; distribution not yet recomputed), applying the wrap's
+Across the 1,417 ranked wallets in the earlier 2026-12-13 `population.csv` snapshot (population has since grown to 1,433; distribution not yet recomputed), applying the wrap's
 archetype rules (Patron approximated from posted-vs-earned in the open
 dataset; Ghosts are not in the ranked population by definition):
 Rising Hunter 73.4% · Certified Winner 14.5% · Quiet Issuer 5.1% ·
