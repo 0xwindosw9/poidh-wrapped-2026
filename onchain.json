@@ -1,13 +1,13 @@
 {
  "status": "complete",
- "generatedAt": 1797211369,
- "populationSnapshotGeneratedAt": 1797210618,
+ "generatedAt": 1797213540,
+ "populationSnapshotGeneratedAt": 1797213491,
  "method": "Full PoidhV3 contract-state read at pinned blocks (every bounty/claim/participant struct), completeness-gated: scan fails if any id unaccounted. Wrap numbers in the app come from poidh.xyz live JSON so they match what you see on poidh right now; this file proves the chain underneath agrees.",
  "contracts": {
   "mainnet": {
    "address": "0xE731dFadBFf20542E10D09D26Fc71445C70d4232",
    "chainId": 1,
-   "snapshotBlock": 26625196,
+   "snapshotBlock": 26625375,
    "bountyCounter": 55,
    "claimCounter": 431,
    "sentinelClaims": 1,
@@ -16,7 +16,7 @@
   "arbitrum": {
    "address": "0x5555Fa783936C260f77385b4E153B9725feF1719",
    "chainId": 42161,
-   "snapshotBlock": 533097370,
+   "snapshotBlock": 533104567,
    "bountyCounter": 170,
    "claimCounter": 762,
    "sentinelClaims": 1,
@@ -25,7 +25,7 @@
   "base": {
    "address": "0x5555Fa783936C260f77385b4E153B9725feF1719",
    "chainId": 8453,
-   "snapshotBlock": 70104867,
+   "snapshotBlock": 70115715,
    "bountyCounter": 611,
    "claimCounter": 5324,
    "sentinelClaims": 1,
