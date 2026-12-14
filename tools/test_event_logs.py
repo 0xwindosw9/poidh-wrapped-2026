@@ -220,3 +220,42 @@ finally:
 print("mock Ankr test OK: Ankr priority 3k/8w/10req-s, interval cache reuse, "
       "budget IncompleteScan + gate, throttle no-split x10, AIMD recovery, "
       "key redacted, explained-rate join helpers")
+
+# --- funded net>0 + onChainId join + regression guard (91.3% fix) ---
+C = "0x" + "cc" * 20
+logs2 = [
+ # A creates bounty 7 (1000) and bounty 8 (0): own-created net tracked,
+ # zero-amount creation is not funded (API contributionAmount never 0)
+ {"topics": [sig["BountyCreated"], topic_uint(7), topic_addr(A)], "data": data(0, 0, 1000)},
+ {"topics": [sig["BountyCreated"], topic_uint(8), topic_addr(A)], "data": data(0, 0, 0)},
+ # B joins 7 (500) then withdraws fully -> net 0, NOT funded
+ {"topics": [sig["BountyJoined"], topic_uint(7), topic_addr(B)], "data": data(500)},
+ {"topics": [sig["WithdrawFromOpenBounty"], topic_uint(7), topic_addr(B)], "data": data(500)},
+ # C joins 7 (500), withdraws partially (200) -> net 300, still funded
+ {"topics": [sig["BountyJoined"], topic_uint(7), topic_addr(C)], "data": data(500)},
+ {"topics": [sig["WithdrawFromOpenBounty"], topic_uint(7), topic_addr(C)], "data": data(200)},
+]
+agg7, _ = so.aggregate_events(logs2)
+assert agg7[A]["paidByBountyWei"][7] == 1000 and agg7[A]["funded"] == {7}, agg7[A]
+assert agg7[A]["fundedEver"] == {7, 8}
+assert agg7[B]["funded"] == set() and agg7[B]["fundedEver"] == {7} and agg7[B]["paidWei"] == 0
+assert agg7[C]["funded"] == {7} and agg7[C]["paidWei"] == 300
+# regression guard: old-match broken by new definition = failure;
+# old-diff fixed by new definition (kenny/poidhbot case) = pass
+assert so._funded_regression_guard([("a", 350, 345, 345), ("b", 313, 307, 307),
+                                    ("c", 38, 37, 35)]) == []
+assert so._funded_regression_guard([("d", 10, 9, 10)])[0]["address"] == "d"
+# onChainId join: site bountyId/URL id differs from onChainId (Base/Arb)
+d2 = {"bounties": [{"protocolVersion": "v3", "chain": "base", "bountyId": 1592,
+                    "onChainId": 42, "url": "https://poidh.xyz/base/bounty/1592",
+                    "relationship": {"createdByProfile": True, "fundedByProfile": True}}],
+      "claims": [{"bounty": {"protocolVersion": "v3", "chain": "base", "onChainId": 42},
+                  "chain": "base", "claimId": 999, "onChainId": 55, "isAccepted": True}]}
+it2 = so._api_item_sets(d2)
+assert it2["created"] == {("base", 42)} and it2["funded"] == {("base", 42)}, it2
+assert it2["claims"] == {("base", 55)} and it2["wins"] == {("base", 55)}, it2
+# hidden items now exactly the diff size, not hundreds
+assert so._hidden_items({("base", 42), ("base", 43)}, it2["funded"]) == [{"chain": "base", "id": 43}]
+print("mock funded-net/onChainId test OK: full-withdraw not funded, partial "
+      "funded, created paidByBountyWei tracked, zero-create excluded, "
+      "regression guard, onChainId join")

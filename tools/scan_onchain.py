@@ -333,26 +333,7 @@ def scan_arbitrum_events(root, end_block):
             ckpt.write(json.dumps({"from": b, "to": e, "logs": chunk}) + "\n"); ckpt.flush()
             logs.extend(chunk); b = e + 1
             time.sleep(0.2)
-    agg = defaultdict(lambda: {"funded": set(), "paidWei": 0, "earnedNetWei": 0, "paidByBountyWei": defaultdict(int), "earnedByBountyWei": defaultdict(int)})
-    counts = defaultdict(int)
-    for log in logs:
-        name = topics.get((log.get("topics") or [None])[0])
-        if not name: continue
-        counts[name] += 1
-        ws = words(log.get("data") or "0x")
-        if name == "BountyCreated":
-            bid = int(log["topics"][1], 16); issuer = w_addr(log["topics"][2][2:])
-            amt = w_uint(ws[2])  # title,description offsets then amount
-            agg[issuer]["funded"].add(bid); agg[issuer]["paidWei"] += amt; agg[issuer]["paidByBountyWei"][bid] += amt
-        elif name == "BountyJoined":
-            bid = int(log["topics"][1], 16); part = w_addr(log["topics"][2][2:])
-            agg[part]["funded"].add(bid); agg[part]["paidWei"] += w_uint(ws[0]); agg[part]["paidByBountyWei"][bid] += w_uint(ws[0])
-        elif name == "WithdrawFromOpenBounty":
-            part = w_addr(log["topics"][2][2:])
-            agg[part]["paidWei"] -= w_uint(ws[0]); agg[part]["paidByBountyWei"][int(log["topics"][1], 16)] -= w_uint(ws[0])
-        elif name == "ClaimAccepted":
-            claimer = w_addr(log["topics"][3][2:])
-            agg[claimer]["earnedNetWei"] += w_uint(ws[2]); agg[claimer]["earnedByBountyWei"][int(log["topics"][1], 16)] += w_uint(ws[2])  # bountyIssuer,bountyAmount,payout
+    agg, counts = aggregate_events(logs)
     print(f"arbitrum events: {dict(counts)}", file=sys.stderr)
     return agg, dict(counts)
 
@@ -369,7 +350,8 @@ def aggregate_events(logs):
         ws = words(log.get("data") or "0x")
         if name == "BountyCreated":
             bid = int(log["topics"][1], 16); issuer = w_addr(log["topics"][2][2:])
-            agg[issuer]["funded"].add(bid); agg[issuer]["paidWei"] += w_uint(ws[2])
+            amt = w_uint(ws[2])
+            agg[issuer]["funded"].add(bid); agg[issuer]["paidWei"] += amt; agg[issuer]["paidByBountyWei"][bid] += amt
         elif name == "BountyJoined":
             bid = int(log["topics"][1], 16); part = w_addr(log["topics"][2][2:])
             agg[part]["funded"].add(bid); agg[part]["paidWei"] += w_uint(ws[0]); agg[part]["paidByBountyWei"][bid] += w_uint(ws[0])
@@ -379,7 +361,23 @@ def aggregate_events(logs):
         elif name == "ClaimAccepted":
             claimer = w_addr(log["topics"][3][2:])
             agg[claimer]["earnedNetWei"] += w_uint(ws[2]); agg[claimer]["earnedByBountyWei"][int(log["topics"][1], 16)] += w_uint(ws[2])
+    # Funded = net contribution per bounty > 0 (API contributionAmount
+    # definition). Join-then-full-withdraw nets to 0 and is NOT funded;
+    # partial withdraw stays funded; canceled/refunded bounties keep
+    # their net (cancel refund is not WithdrawFromOpenBounty), matching
+    # the API. Paid hidden bounties stay counted and stay diffs.
+    for a in agg.values():
+        a["fundedEver"] = set(a["funded"])
+        a["funded"] = {bid for bid, net in a["paidByBountyWei"].items() if net > 0}
     return agg, dict(counts)
+
+def _funded_regression_guard(rows):
+    """rows: (address, funded_ever, funded_net_positive, api_funded).
+    Failures = wallets the old ever-funded definition matched but the
+    net>0 definition would break. Must be empty before publishing."""
+    return [{"address": a, "fundedEver": old, "fundedNetPositive": new,
+             "poidhXyzV3": api}
+            for a, old, new, api in rows if old == api and new != api]
 
 # Base/mainnet event logs need indexer keys (free public RPCs cap
 # eth_getLogs at 10-100 blocks). Keys come ONLY from env / GitHub
@@ -681,28 +679,38 @@ def _scan_ranges_parallel(chain, fetch, cap, workers, rate, ranges,
 def _api_item_sets(d):
     """Per-item ID sets from poidh.xyz account arrays (v3 only), for
     the explained-rate join: state items minus API items = hidden
-    candidates, proven per item instead of inferred from totals."""
-    def parse(obj):
-        b = obj.get("bounty") or obj
-        url = b.get("url") or b.get("dataUrl") or obj.get("url") or ""
-        m = re.search(r"(mainnet|arbitrum|base)/bounty/(\d+)", url)
-        chain = m.group(1) if m else (obj.get("chain") or b.get("chain"))
-        bid = int(m.group(2)) if m else (b.get("bountyId") or b.get("id"))
-        return chain, bid
+    candidates, proven per item instead of inferred from totals.
+    IDs MUST be onChainId (the event-log/state ID space); the site
+    bountyId in URLs differs from onChainId for most Base/Arbitrum
+    bounties, which made hiddenItems lists hundreds long."""
+    def chain_of(obj, b):
+        if obj.get("chain") or b.get("chain"): return obj.get("chain") or b.get("chain")
+        m = re.search(r"(mainnet|arbitrum|base)/bounty/\d+",
+                      b.get("url") or b.get("dataUrl") or obj.get("url") or "")
+        return m.group(1) if m else None
     out = {"created": set(), "funded": set(), "claims": set(), "wins": set()}
     for b in d.get("bounties") or []:
         if b.get("protocolVersion") != "v3": continue
-        chain, bid = parse(b)
+        chain = chain_of(b, b)
+        bid = b.get("onChainId")
+        if bid is None:  # fallback only if API omits onChainId
+            m = re.search(r"(mainnet|arbitrum|base)/bounty/(\d+)",
+                          b.get("url") or b.get("dataUrl") or "")
+            chain = chain or (m.group(1) if m else None)
+            bid = int(m.group(2)) if m else b.get("bountyId")
         if chain is None or bid is None: continue
         rel = b.get("relationship") or {}
         if rel.get("createdByProfile"): out["created"].add((chain, int(bid)))
         if rel.get("fundedByProfile"): out["funded"].add((chain, int(bid)))
     for c in d.get("claims") or []:
-        if (c.get("bounty") or {}).get("protocolVersion") != "v3": continue
-        chain, _ = parse(c)
-        if chain is None or c.get("claimId") is None: continue
-        out["claims"].add((chain, int(c["claimId"])))
-        if c.get("isAccepted"): out["wins"].add((chain, int(c["claimId"])))
+        b = c.get("bounty") or {}
+        if b.get("protocolVersion") != "v3": continue
+        chain = chain_of(c, b)
+        cid = c.get("onChainId")
+        if cid is None: cid = c.get("claimId")
+        if chain is None or cid is None: continue
+        out["claims"].add((chain, int(cid)))
+        if c.get("isAccepted"): out["wins"].add((chain, int(cid)))
     return out
 
 def _hidden_items(state_set, api_set):
@@ -980,20 +988,24 @@ def main():
         print(f"{chain} funded/paid/earned source: {event_sources[chain]}", file=sys.stderr)
     match = {f: 0 for f in fields}; field_totals = {f: 0 for f in fields}
     diffs = []; compared = 0; compared_fields = 0; explained_diffs = 0
+    funded_guard_rows = []
     hidden_by_wallet = {}
     for addr, w in ranked:
         d = accts.get(addr)
         if not d: continue
         compared += 1
-        funded_set, paid_wei, earned_wei = set(), 0, 0
+        funded_set, funded_ever_set, paid_wei, earned_wei = set(), set(), 0, 0
         for chain in CHAINS:
             ev = (event_chains.get(chain) or {}).get(addr)
             if chain in event_chains:
                 funded_set |= {(chain, bid) for bid in (ev or {}).get("funded", ())}
+                funded_ever_set |= {(chain, bid) for bid in
+                                    (ev or {}).get("fundedEver", (ev or {}).get("funded", ()))}
                 paid_wei += (ev or {}).get("paidWei", 0)
                 earned_wei += (ev or {}).get("earnedNetWei", 0)
             else:  # contract-state fallback, labelled in reconcile.json
                 funded_set |= {(chain, bid) for bid in w["fundedByChain"].get(chain, ())}
+                funded_ever_set |= {(chain, bid) for bid in w["fundedByChain"].get(chain, ())}
                 paid_wei += w["paidByChainWei"].get(chain, 0)
                 earned_wei += w["earnedNetByChainWei"].get(chain, 0)
         funded, paid, earned_net = len(funded_set), paid_wei / 1e18, earned_wei / 1e18
@@ -1019,6 +1031,8 @@ def main():
                       "ethEarnedNet": earned_net,
                       "ethPaid": paid}
         api_vals = api_v3(d)
+        funded_guard_rows.append((addr, len(funded_ever_set), funded,
+                                  api_vals["bountiesFunded"]))
         example_tx = next((c.get("creationTx") for c in d.get("claims") or []
                            if c.get("creationTx")), None)
         for f in fields:
@@ -1052,6 +1066,11 @@ def main():
                               "classification": "api-v3-list-includes-items-state-does-not-attribute"
                               if (isinstance(av, (int, float)) and av > cv)
                               else "state-includes-moderated-hidden-or-canceled-items-api-hides"})
+    guard_failures = _funded_regression_guard(funded_guard_rows)
+    if guard_failures:
+        print("FUNDED DEFINITION REGRESSION GUARD FAILED — keeping previous "
+              f"reconcile.json: {guard_failures}", file=sys.stderr)
+        sys.exit(1)
     total_fields = compared_fields
     matched = sum(match.values())
     if "base" in event_chains:
@@ -1076,6 +1095,8 @@ def main():
         "explainedPct": round(100 * (matched + explained_diffs) / total_fields, 1) if total_fields else None,
         "unexplainedDifferences": len(diffs) - explained_diffs,
         "hiddenItemsByWallet": hidden_by_wallet,
+        "fundedDefinitionGuard": {"checkedWallets": len(funded_guard_rows),
+                                  "regressions": guard_failures},
         "arbitrumEventCounts": arb_event_counts, "fundedPaidEarnedSources": event_sources,
         "note": "Like-for-like v3-only: contract state vs poidh.xyz account arrays filtered "
                 "to protocolVersion=v3 (API summary/totals are all-time incl. pre-v3, so they "
@@ -1083,7 +1104,7 @@ def main():
                 "(all-time incl. canceled/refunded, matching API fundedByProfile; official "
                 "Arbitrum RPC serves 5M-block log ranges without a key); per-chain sources "
                 "are in fundedPaidEarnedSources. " + base_note +
-                "claimsSubmitted: state includes moderated/hidden claims the API hides — "
+                "Funded = net contribution per bounty > 0 (join-then-full-withdraw nets to 0 and is not funded, matching API contributionAmount; regression guard vs ever-funded definition in fundedDefinitionGuard). Explained join uses onChainId. claimsSubmitted: state includes moderated/hidden claims the API hides — "
                 "kept honest, not trimmed to match. Denominator: comparable fields only "
                 f"({total_fields} of {6 * compared} possible; fields whose API value could "
                 "not be fetched are excluded from numerator and denominator, never counted "
