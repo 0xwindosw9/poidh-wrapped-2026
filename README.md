@@ -154,13 +154,26 @@ in-browser share PNG is shared as an attached file there.
 
 Arbitrum funded/paid/earned already come from event logs (no key
 needed). Base + mainnet log history needs indexer keys because free
-public RPCs cap `eth_getLogs` at 10–100 blocks: set `ETHERSCAN_API_KEY`
-(Etherscan V2, mainnet — its free tier denies Base) and
-`INFURA_API_KEY` (Infura Core free tier, Base: proven 10,000-block
-range limit, archive included; scanned in 10k-block chunks,
-4 workers, proven-safe ~0.45 req/s pacing, shared throttle backoff) as GitHub Actions secrets and
-`tools/scan_onchain.py` picks them up automatically (per-chunk
-checkpoint cache, same completeness gate; `TENDERLY_ACCESS_KEY` is
-still honoured as a Base fallback if ever set). Without a usable key
-a chain stays contract-state based and is labelled as such in
-`reconcile.json` — the denominator never silently changes.
+public RPCs cap `eth_getLogs` at 10–100 blocks. Set as GitHub Actions
+secrets (never commit keys):
+
+- `ANKR_API_KEY` — **primary for Base**: Ankr Freemium (free sign-in,
+  no card), endpoint `rpc.ankr.com/base/<token>`, 3,000-block chunks,
+  8 workers behind a global 10 req/s AIMD limiter (throttle halves +
+  shared cooldown, 200 successes recover ×1.25; throttle never splits
+  a chunk). Cold backfill ≈9,898 chunks ≈17 min, run in 10-minute
+  budget slices with cache saves between slices.
+- `INFURA_API_KEY` — Base fallback (10,000-block chunks, 0.45 req/s).
+- `ETHERSCAN_API_KEY` — mainnet (its free tier denies Base).
+- `TENDERLY_ACCESS_KEY` — honoured as a further Base fallback.
+
+Checkpoint is an **interval cache**: coverage is the union of cached
+ranges, only gaps are fetched, logs dedupe by
+`(transactionHash, logIndex)` — switching provider/chunk size never
+refetches covered blocks. **Completeness gate:** event-log numbers
+publish only at 100% interval coverage; partial coverage stays
+labelled contract-state fallback in `reconcile.json`. Reconcile also
+publishes an **explained rate**: exact matches plus differences proven
+per item by joining state claim/bounty IDs against the poidh.xyz API
+lists (`hiddenItems` in `reconcile.json`) — moderated/hidden items
+are proven, never trimmed to inflate the exact-match %.
