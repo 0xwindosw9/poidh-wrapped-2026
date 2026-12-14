@@ -197,6 +197,18 @@ jobs:
           # conflicts), and upstream non-snapshot commits are preserved.
           mkdir -p /tmp/snapshots
           cp population.json population.csv onchain.json reconcile.json /tmp/snapshots/
+          # Publish gate (FINAL-CHECKLIST-92): never let a degraded
+          # run (Base fallback, shrunken denominator, matchPct drop)
+          # silently overwrite the good published proof. Blocked =
+          # keep origin/main's onchain/reconcile, still land the
+          # population snapshot, and surface a warning.
+          git fetch origin "+refs/heads/main:refs/remotes/origin/main"
+          git show origin/main:reconcile.json > /tmp/prev-reconcile.json || echo '{}' > /tmp/prev-reconcile.json
+          if ! python3 tools/publish_gate.py reconcile.json /tmp/prev-reconcile.json; then
+            echo "::warning::Publish gate blocked the new onchain/reconcile snapshot; keeping the previously published proof. Manual review required."
+            git show origin/main:onchain.json > /tmp/snapshots/onchain.json
+            git show origin/main:reconcile.json > /tmp/snapshots/reconcile.json
+          fi
           for attempt in 1 2 3 4 5; do
             git fetch origin "+refs/heads/main:refs/remotes/origin/main"
             git reset --hard origin/main
