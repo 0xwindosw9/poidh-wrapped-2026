@@ -1,7 +1,7 @@
 {
  "status": "complete",
- "generatedAt": 1797224474,
- "populationSnapshotGeneratedAt": 1797224373,
+ "generatedAt": 1797310535,
+ "populationSnapshotGeneratedAt": 1797310469,
  "walletsCompared": 50,
  "fieldsPerWallet": [
   "bountiesCreated",
@@ -453,10 +453,10 @@
  },
  "fundedPaidEarnedSources": {
   "arbitrum": "event logs (official RPC, no key)",
-  "mainnet": "event logs via Etherscan V2 indexer key, coverage 100% (2490229 blocks), counts={'BountyCreated': 55, 'ClaimAccepted': 35, 'BountyJoined': 104, 'WithdrawFromOpenBounty': 4}",
-  "base": "event logs via Ankr Freemium, coverage 100% (29952104 blocks), counts={'BountyCreated': 614, 'ClaimAccepted': 367, 'BountyJoined': 511, 'WithdrawFromOpenBounty': 26}"
+  "mainnet": "event logs via Etherscan V2 indexer key, coverage 100% (2497386 blocks), counts={'BountyCreated': 55, 'ClaimAccepted': 35, 'BountyJoined': 104, 'WithdrawFromOpenBounty': 4}",
+  "base": "event logs via Ankr Freemium, coverage 100% (30382533 blocks), counts={'BountyCreated': 615, 'ClaimAccepted': 368, 'BountyJoined': 514, 'WithdrawFromOpenBounty': 26}"
  },
- "note": "Like-for-like v3-only: contract state vs poidh.xyz account arrays filtered to protocolVersion=v3 (API summary/totals are all-time incl. pre-v3, so they are not compared directly). Funded/paid/earned: Arbitrum from event logs (all-time incl. canceled/refunded, matching API fundedByProfile; official Arbitrum RPC serves 5M-block log ranges without a key); per-chain sources are in fundedPaidEarnedSources. Base funded/paid/earned also from event logs (event logs via Ankr Freemium, coverage 100% (29952104 blocks), counts={'BountyCreated': 614, 'ClaimAccepted': 367, 'BountyJoined': 511, 'WithdrawFromOpenBounty': 26}). Funded = net contribution per bounty > 0 (join-then-full-withdraw nets to 0 and is not funded, matching API contributionAmount; regression guard vs ever-funded definition in fundedDefinitionGuard). Explained join uses onChainId. claimsSubmitted: state includes moderated/hidden claims the API hides \u2014 kept honest, not trimmed to match. Denominator: comparable fields only (300 of 300 possible; fields whose API value could not be fetched are excluded from numerator and denominator, never counted as matches). Every difference is published and classified; explainedPct counts exact matches plus differences proven per item by the state-vs-API ID join (hiddenItems), never by trimming the definition. App wrap numbers use the live API so they match poidh.xyz exactly, right now \u2014 no waiting for tomorrow's snapshot.",
+ "note": "Like-for-like v3-only: contract state vs poidh.xyz account arrays filtered to protocolVersion=v3 (API summary/totals are all-time incl. pre-v3, so they are not compared directly). Funded/paid/earned: Arbitrum from event logs (all-time incl. canceled/refunded, matching API fundedByProfile; official Arbitrum RPC serves 5M-block log ranges without a key); per-chain sources are in fundedPaidEarnedSources. Base funded/paid/earned also from event logs (event logs via Ankr Freemium, coverage 100% (30382533 blocks), counts={'BountyCreated': 615, 'ClaimAccepted': 368, 'BountyJoined': 514, 'WithdrawFromOpenBounty': 26}). Funded = net contribution per bounty > 0 (join-then-full-withdraw nets to 0 and is not funded, matching API contributionAmount; regression guard vs ever-funded definition in fundedDefinitionGuard). Explained join uses onChainId. claimsSubmitted: state includes moderated/hidden claims the API hides \u2014 kept honest, not trimmed to match. Denominator: comparable fields only (300 of 300 possible; fields whose API value could not be fetched are excluded from numerator and denominator, never counted as matches). Every difference is published and classified; explainedPct counts exact matches plus differences proven per item by the state-vs-API ID join (hiddenItems), never by trimming the definition. App wrap numbers use the live API so they match poidh.xyz exactly, right now \u2014 no waiting for tomorrow's snapshot.",
  "differences": [
   {
    "address": "0x10fc964ef70c8467cd8c53e9ed9347422adf96a8",
@@ -545,9 +545,9 @@
   {
    "address": "0x45c94696330e6f730c59f378821e19e6a0730932",
    "field": "claimsSubmitted",
-   "contractState": 97,
-   "poidhXyzV3": 92,
-   "exampleClaimTx": "0xc4f94349e4237edde7e97045bd6dc28aec8470498e53001fe8bde45778b5aaef",
+   "contractState": 98,
+   "poidhXyzV3": 93,
+   "exampleClaimTx": "0x32fa7146f21e3ee132982512c93aa5d610755dfc9549ccc1d02ef57caa6f67a7",
    "explained": true,
    "hiddenItems": [
     {
@@ -667,9 +667,9 @@
   {
    "address": "0x47e37b2a03e2e09df1c12d0bf5bc0774b258c148",
    "field": "claimsSubmitted",
-   "contractState": 64,
-   "poidhXyzV3": 62,
-   "exampleClaimTx": "0x0e5af85d25f2ec854c44e6e9749e9a3eed01fc85d645dfadd62c85446689ab62",
+   "contractState": 65,
+   "poidhXyzV3": 63,
+   "exampleClaimTx": "0x97609d15e24e21512848e8080f3d7815b3bedc7a9b12c0c75a97449a2b7a1c4d",
    "explained": true,
    "hiddenItems": [
     {
