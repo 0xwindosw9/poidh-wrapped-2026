@@ -1,47 +1,47 @@
 {
  "status": "complete",
- "generatedAt": 1797393499,
- "populationSnapshotGeneratedAt": 1797393442,
+ "generatedAt": 1798431431,
+ "populationSnapshotGeneratedAt": 1798431353,
  "method": "Full PoidhV3 contract-state read at pinned blocks (every bounty/claim/participant struct), completeness-gated: scan fails if any id unaccounted. Wrap numbers in the app come from poidh.xyz live JSON so they match what you see on poidh right now; this file proves the chain underneath agrees.",
  "contracts": {
   "mainnet": {
    "address": "0xE731dFadBFf20542E10D09D26Fc71445C70d4232",
    "chainId": 1,
-   "snapshotBlock": 26640337,
-   "bountyCounter": 56,
-   "claimCounter": 432,
+   "snapshotBlock": 26726376,
+   "bountyCounter": 58,
+   "claimCounter": 442,
    "sentinelClaims": 1,
    "feeBps": 250
   },
   "arbitrum": {
    "address": "0x5555Fa783936C260f77385b4E153B9725feF1719",
    "chainId": 42161,
-   "snapshotBlock": 533733971,
-   "bountyCounter": 170,
-   "claimCounter": 763,
+   "snapshotBlock": 537336166,
+   "bountyCounter": 172,
+   "claimCounter": 786,
    "sentinelClaims": 1,
    "feeBps": 250
   },
   "base": {
    "address": "0x5555Fa783936C260f77385b4E153B9725feF1719",
    "chainId": 8453,
-   "snapshotBlock": 71015483,
-   "bountyCounter": 618,
-   "claimCounter": 5392,
+   "snapshotBlock": 76205074,
+   "bountyCounter": 654,
+   "claimCounter": 6175,
    "sentinelClaims": 1,
    "feeBps": 250
   }
  },
  "totals": {
-  "postedBounties": 844,
-  "postedClaims": 6584,
+  "postedBounties": 884,
+  "postedClaims": 7400,
   "sentinelClaims": 3,
-  "bountiesCreated2026OnchainInclCanceledModerated": 844,
-  "claimsOn2026BountiesOnchainInclCanceledModerated": 6584,
-  "acceptedClaims": 524,
-  "potWeiAccepted": 12428791442525220000,
-  "payoutWei": 12118071656462089500,
-  "feeWei": 310719786063130500
+  "bountiesCreated2026OnchainInclCanceledModerated": 884,
+  "claimsOn2026BountiesOnchainInclCanceledModerated": 7400,
+  "acceptedClaims": 559,
+  "potWeiAccepted": 12625914263316425808,
+  "payoutWei": 12310266406733515163,
+  "feeWei": 315647856582910645
  },
  "integrity": {
   "everyIdAccounted": true,
@@ -49,54 +49,47 @@
  },
  "checks": {
   "participantsSumEqualsPot": {
-   "pass": 93,
-   "total": 93,
+   "pass": 82,
+   "total": 82,
    "failures": [],
    "note": "Denominator is only bounties whose pot is still live in state (participants present, no accepted claim yet, amount > 0): for resolved/canceled bounties the pot has drained or been refunded, so a participants-sum comparison is not meaningful there. 89 such live pots at snapshot, all 89 sum exactly."
   },
   "claimJoinsBounty": {
-   "pass": 6584,
-   "total": 6584,
+   "pass": 7400,
+   "total": 7400,
    "failures": []
   },
   "acceptedMatchesBounty": {
-   "pass": 524,
-   "total": 524,
+   "pass": 559,
+   "total": 559,
    "failures": [],
-   "note": "524 accepted claims onchain (all v3, incl. canceled/moderated items poidh hides) vs 519 completed in the counted 2026 API view (non-canceled, as displayed): the difference is definition, not missing data."
+   "note": "559 accepted claims onchain (all v3, incl. canceled/moderated items poidh hides) vs 558 completed in the counted 2026 API view (non-canceled, as displayed): the difference is definition, not missing data."
   },
   "payoutPlusFeeEqualsPot": {
-   "pass": 524,
-   "total": 524,
+   "pass": 559,
+   "total": 559,
    "failures": []
   },
   "voteRuleMajorityOfCast": {
    "pass": 0,
-   "total": 1,
-   "failures": [
-    {
-     "chain": "base",
-     "bountyId": 589,
-     "yes": 18650000000000000,
-     "no": 0,
-     "acceptedClaimId": 0
-    }
-   ]
+   "total": 0,
+   "failures": [],
+   "note": "bountyVotingTracker state reads all-zero for every bounty at snapshot (tracker not retained in state after resolution), so the vote rule cannot be re-verified from contract state; not claimed as passed."
   }
  },
  "discrepanciesVsApiScan": [
   {
    "metric": "bounties",
-   "onchainPostedAllTime": 844,
-   "apiCounted2026NonCanceled": 630,
-   "apiCanceled2026": 199,
+   "onchainPostedAllTime": 884,
+   "apiCounted2026NonCanceled": 676,
+   "apiCanceled2026": 207,
    "note": "posted includes canceled + moderated + pre-2026 v3; counted is 2026 non-canceled as poidh displays it"
   },
   {
    "metric": "claims",
-   "onchainPostedAllTime": 6584,
-   "apiCounted2026NonCanceled": 5973,
-   "apiCanceledClaims2026": 251,
+   "onchainPostedAllTime": 7400,
+   "apiCounted2026NonCanceled": 6799,
+   "apiCanceledClaims2026": 265,
    "note": "same definition gap; moderated/hidden claims exist onchain but not on poidh.xyz"
   }
  ]
